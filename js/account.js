@@ -170,20 +170,79 @@
         if (password) password.value = '';
     }
 
-    async function submit(path, successMessage) {
+    let turnstileId = null;
+
+    function renderTurnstile() {
+        const siteKey = (window.__ENV__ && window.__ENV__.TURNSTILE_SITE_KEY) || '';
+        const container = document.getElementById('turnstileWidget');
+        if (!siteKey || !container) return;
+        container.classList.remove('hidden');
+
+        const render = () => {
+            if (!window.turnstile || turnstileId !== null) return;
+            try {
+                turnstileId = window.turnstile.render(container, { sitekey: siteKey, theme: 'dark' });
+            } catch {
+                // 重复渲染时忽略
+            }
+        };
+
+        if (window.turnstile) {
+            render();
+            return;
+        }
+        if (document.getElementById('cf-turnstile-script')) return;
+        const script = document.createElement('script');
+        script.id = 'cf-turnstile-script';
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.onload = render;
+        document.head.appendChild(script);
+    }
+
+    function turnstileToken() {
+        if (!turnstileId || !window.turnstile) return '';
+        try {
+            return window.turnstile.getResponse(turnstileId) || '';
+        } catch {
+            return '';
+        }
+    }
+
+    function resetTurnstile() {
+        try {
+            if (turnstileId && window.turnstile) window.turnstile.reset(turnstileId);
+        } catch {
+            // 忽略
+        }
+    }
+
+    async function submit(path, successMessage, requireCaptcha = false) {
         const { username, password } = readForm();
         if (!username || !password) {
             showMessage('请输入用户名和密码', 'warning');
             return;
         }
+
+        const siteKey = (window.__ENV__ && window.__ENV__.TURNSTILE_SITE_KEY) || '';
+        const captchaToken = requireCaptcha && siteKey ? turnstileToken() : '';
+        if (requireCaptcha && siteKey && !captchaToken) {
+            showMessage('请先完成人机验证', 'warning');
+            return;
+        }
+
         try {
+            const payload = { username, password };
+            if (captchaToken) payload.turnstileToken = captchaToken;
             const response = await api(path, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password })
+                body: JSON.stringify(payload)
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.ok) {
+                if (requireCaptcha) resetTurnstile();
                 showMessage(data.error || '操作失败', 'error');
                 return;
             }
@@ -214,7 +273,7 @@
     }
 
     async function register() {
-        return submit('/api/auth/register', '注册成功，已自动登录');
+        return submit('/api/auth/register', '注册成功，已自动登录', true);
     }
 
     async function logout() {
@@ -387,6 +446,7 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         updateUI();
+        renderTurnstile();
         loadMe();
     });
 })();

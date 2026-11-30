@@ -180,6 +180,7 @@
                            class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
                     <input id="accountPassword" type="password" placeholder="密码" autocomplete="current-password"
                            class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
+                    <div id="turnstileWidget" class="hidden"></div>
                     <div class="flex space-x-2">
                         <button onclick="Account.login()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">登录</button>
                         <button onclick="Account.register()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">注册</button>
@@ -473,6 +474,8 @@
         window.__ENV__.AUTH_VERIFIED = "{{AUTH_VERIFIED}}";
         // 站点登录接口：Node 为 /api/auth，Cloudflare 为 /api/site-auth
         window.__ENV__.SITE_AUTH_ENDPOINT = "{{SITE_AUTH_ENDPOINT}}";
+        // Turnstile（人机验证）Site Key，未配置时注册不显示验证码
+        window.__ENV__.TURNSTILE_SITE_KEY = "{{TURNSTILE_SITE_KEY}}";
 
         // 仅 legacy 模式会注入密码哈希（Node 模式注入空字符串）
         window.__ENV__.PASSWORD = "{{PASSWORD}}";

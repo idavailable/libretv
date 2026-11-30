@@ -36,6 +36,8 @@ export async function onRequest(context) {
         `window.__ENV__.AUTH_VERIFIED = "${authenticated ? 'true' : 'false'}";`)
       .replace('window.__ENV__.SITE_AUTH_ENDPOINT = "{{SITE_AUTH_ENDPOINT}}";',
         'window.__ENV__.SITE_AUTH_ENDPOINT = "/api/site-auth";')
+      .replace('window.__ENV__.TURNSTILE_SITE_KEY = "{{TURNSTILE_SITE_KEY}}";',
+        `window.__ENV__.TURNSTILE_SITE_KEY = ${JSON.stringify(env.TURNSTILE_SITE_KEY || '')};`)
       .replace('window.__ENV__.PASSWORD = "{{PASSWORD}}";', 'window.__ENV__.PASSWORD = "";');
 
     return new Response(html, {

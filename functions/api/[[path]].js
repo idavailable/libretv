@@ -77,6 +77,26 @@ async function sha256Hex(value) {
     return bytesToHex(new Uint8Array(digest));
 }
 
+async function verifyTurnstile(request, env, token) {
+    if (!env.TURNSTILE_SECRET_KEY) return true; // 未配置则跳过，兼容自托管
+    if (!token) return false;
+    try {
+        const body = new URLSearchParams({
+            secret: env.TURNSTILE_SECRET_KEY,
+            response: String(token),
+            remoteip: request.headers.get('CF-Connecting-IP') || ''
+        });
+        const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+            method: 'POST',
+            body
+        });
+        const data = await response.json();
+        return data.success === true;
+    } catch {
+        return false;
+    }
+}
+
 async function hashPassword(password, saltHex, iterations) {
     const key = await crypto.subtle.importKey(
         'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']
@@ -214,6 +234,10 @@ async function handleRegister(request, env) {
     }
     if (password.length < 6 || password.length > 72) {
         return json({ ok: false, error: '密码长度需为 6-72 位' }, 400);
+    }
+
+    if (!(await verifyTurnstile(request, env, body?.turnstileToken))) {
+        return json({ ok: false, error: '人机验证失败，请刷新后重试' }, 403);
     }
 
     const existing = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
@@ -434,6 +458,10 @@ async function handleHistoryPut(request, env, user) {
 }
 
 async function handleLogPost(request, env) {
+    // 只接受本站页面发起的日志上报，降低被脚本刷写的概率
+    if (request.headers.get('sec-fetch-site') === 'cross-site') {
+        return json({ ok: false, error: 'forbidden' }, 403);
+    }
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
     if (!(await checkRateLimit(env.DB, 'log:' + ip, 30, 60 * 1000))) {
         return json({ ok: false, error: '请求过于频繁' }, 429);
