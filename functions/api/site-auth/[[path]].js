@@ -2,13 +2,9 @@
 // 页面里不再注入任何密码哈希。
 
 import { verifySiteSession, createSiteToken, buildSiteCookie, sha256Hex } from '../../_shared/session.js';
+import { checkRateLimit, resetRateLimit } from '../../_shared/rate-limit.js';
 
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-const WINDOW_MS = 10 * 60 * 1000;
-const MAX_ATTEMPTS = 10;
-
-// 单实例内存限流（Workers isolate 级别），用于挡住简单的暴力尝试
-const attempts = new Map();
 
 function json(body, status = 200, extraHeaders = {}) {
     return new Response(JSON.stringify(body), {
@@ -43,16 +39,10 @@ export async function onRequest(context) {
 
     if (route === '' && request.method === 'POST') {
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-        const now = Date.now();
-        let record = attempts.get(ip);
-        if (!record || now > record.resetAt) {
-            record = { count: 0, resetAt: now + WINDOW_MS };
-            attempts.set(ip, record);
-        }
-        if (record.count >= MAX_ATTEMPTS) {
+        const rateKey = 'site:' + ip;
+        if (!(await checkRateLimit(env.DB, rateKey))) {
             return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
         }
-        record.count += 1;
 
         let body;
         try {
@@ -67,7 +57,7 @@ export async function onRequest(context) {
             return json({ ok: false, error: '密码错误' }, 401);
         }
 
-        record.count = 0;
+        await resetRateLimit(env.DB, rateKey);
         const token = await createSiteToken(env, SESSION_TTL_MS);
         return json({ ok: true }, 200, {
             'Set-Cookie': buildSiteCookie(token, Math.floor(SESSION_TTL_MS / 1000))

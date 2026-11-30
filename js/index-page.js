@@ -77,4 +77,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }, 300);
     }
+
+    // 从播放页「账号」入口跳转过来时，自动打开设置并定位到账号区
+    if (urlParams.get('account') === '1') {
+        setTimeout(() => {
+            if (typeof toggleSettings === 'function') toggleSettings();
+            const section = document.getElementById('accountSection');
+            if (section) section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 500);
+    }
 });

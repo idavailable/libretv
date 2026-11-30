@@ -2,6 +2,11 @@
 // 注意：不要放 unavailable: true 的失效源，否则会出现「点开没资源」。
 const DEFAULT_SELECTED_APIS = ['dyttzyapi.com', 'bfzy.tv', 'ffzy', 'www.moduzy.net']; // 默认选中资源
 
+// 搜索结果缓存：相同关键词 + 相同源组合在 5 分钟内直接复用，避免重复打上游
+const searchCache = new Map();
+const SEARCH_CACHE_TTL = 5 * 60 * 1000;
+const SEARCH_CACHE_MAX = 30;
+
 // 将来自采集站的数据转义后再拼进 innerHTML，避免片名/简介里的 <script> 被当作标签执行
 function escapeHtml(value) {
     return (value === undefined || value === null ? '' : String(value))
@@ -678,22 +683,33 @@ async function search() {
 
         // 从所有选中的API源搜索
         let allResults = [];
-        // 本次搜索选中的源数量会影响兜底策略：
-        // 源很多时若某个源还要逐页扫列表，会明显拖慢整体响应，
-        // 因此把「允许兜底」的信号传给各源（见 search.js）。
-        const searchPromises = selectedAPIs.map(apiId => 
-            searchByAPIAndKeyWord(apiId, query, false, { allowListFallback: selectedAPIs.length <= 2 })
-        );
+        const cacheKey = `${query}::${selectedAPIs.slice().sort().join(',')}`;
+        const cached = searchCache.get(cacheKey);
+        if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL) {
+            allResults = cached.data;
+        } else {
+            // 本次搜索选中的源数量会影响兜底策略：
+            // 源很多时若某个源还要逐页扫列表，会明显拖慢整体响应，
+            // 因此把「允许兜底」的信号传给各源（见 search.js）。
+            const searchPromises = selectedAPIs.map(apiId => 
+                searchByAPIAndKeyWord(apiId, query, false, { allowListFallback: selectedAPIs.length <= 2 })
+            );
 
-        // 等待所有搜索请求完成
-        const resultsArray = await Promise.all(searchPromises);
+            // 等待所有搜索请求完成
+            const resultsArray = await Promise.all(searchPromises);
 
-        // 合并所有结果
-        resultsArray.forEach(results => {
-            if (Array.isArray(results) && results.length > 0) {
-                allResults = allResults.concat(results);
+            // 合并所有结果
+            resultsArray.forEach(results => {
+                if (Array.isArray(results) && results.length > 0) {
+                    allResults = allResults.concat(results);
+                }
+            });
+
+            if (searchCache.size >= SEARCH_CACHE_MAX) {
+                searchCache.delete(searchCache.keys().next().value);
             }
-        });
+            searchCache.set(cacheKey, { at: Date.now(), data: allResults });
+        }
 
         // 对搜索结果进行排序：按名称优先，名称相同时按接口源排序
         allResults.sort((a, b) => {

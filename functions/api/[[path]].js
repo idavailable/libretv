@@ -2,14 +2,12 @@
 // /api/history 观看记录同步（需登录）
 // 运行在 Cloudflare Pages Functions，使用 D1 绑定 DB。
 
+import { checkRateLimit, resetRateLimit } from '../_shared/rate-limit.js';
+
 const SESSION_COOKIE = 'ltv_user';
 const SESSION_TTL_SECONDS = 90 * 24 * 60 * 60;
 const PBKDF2_ITERATIONS = 10000;
 const MAX_HISTORY_ITEMS = 100;
-
-const loginAttempts = new Map();
-const LOGIN_WINDOW_MS = 10 * 60 * 1000;
-const LOGIN_MAX_ATTEMPTS = 10;
 
 function json(data, status = 200, headers = {}) {
     return new Response(JSON.stringify(data), {
@@ -120,17 +118,16 @@ async function requireUser(request, env) {
     return { user: user || null };
 }
 
-function checkLoginRate(request) {
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    const now = Date.now();
-    let record = loginAttempts.get(ip);
-    if (!record || now > record.resetAt) {
-        record = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
-        loginAttempts.set(ip, record);
-    }
-    if (record.count >= LOGIN_MAX_ATTEMPTS) return false;
-    record.count += 1;
-    return true;
+function clientKey(request) {
+    return 'account:' + (request.headers.get('CF-Connecting-IP') || 'unknown');
+}
+
+async function checkLoginRate(request, env) {
+    return checkRateLimit(env.DB, clientKey(request));
+}
+
+async function resetLoginRate(request, env) {
+    await resetRateLimit(env.DB, clientKey(request));
 }
 
 function normalizeHistoryItem(item, userId) {
@@ -175,7 +172,7 @@ function rowToHistoryItem(row) {
 }
 
 async function handleRegister(request, env) {
-    if (!checkLoginRate(request)) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
+    if (!(await checkLoginRate(request, env))) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
     let body;
     try {
         body = await request.json();
@@ -209,12 +206,13 @@ async function handleRegister(request, env) {
         return json({ ok: false, error: '用户名已存在' }, 409);
     }
 
+    await resetLoginRate(request, env);
     const token = await createSession(id, env);
     return json({ ok: true, user: { id, username } }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
 async function handleLogin(request, env) {
-    if (!checkLoginRate(request)) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
+    if (!(await checkLoginRate(request, env))) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
     let body;
     try {
         body = await request.json();
@@ -233,6 +231,7 @@ async function handleLogin(request, env) {
     const hash = await hashPassword(password, user.salt, user.iterations || PBKDF2_ITERATIONS);
     if (hash !== user.password_hash) return json({ ok: false, error: '用户名或密码错误' }, 401);
 
+    await resetLoginRate(request, env);
     const token = await createSession(user.id, env);
     return json({ ok: true, user: { id: user.id, username: user.username } }, 200, {
         'Set-Cookie': sessionCookie(token)

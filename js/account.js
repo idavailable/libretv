@@ -1,6 +1,6 @@
 // 观看记录账号与云同步（Cloudflare Pages Functions + D1）
 (function () {
-    const state = { user: null, syncing: false, timer: null };
+    const state = { user: null, syncing: false, timer: null, lastPushAt: 0 };
 
     function api(path, options = {}) {
         return fetch(path, {
@@ -78,7 +78,16 @@
         if (!state.user || state.syncing) return;
         state.syncing = true;
         try {
-            const items = getLocalHistory().slice(0, 50);
+            // 只上传上次同步之后变化的条目，避免每次播放都整表覆盖 50 条
+            const items = getLocalHistory()
+                .filter(item => (Number(item.timestamp) || 0) > state.lastPushAt)
+                .slice(0, 50);
+            if (items.length === 0) return;
+
+            const maxTimestamp = items.reduce(
+                (max, item) => Math.max(max, Number(item.timestamp) || 0),
+                state.lastPushAt
+            );
             const response = await api('/api/history', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -91,6 +100,8 @@
                     updateUI();
                 }
                 console.warn('上传观看记录失败:', data.error || response.status);
+            } else {
+                state.lastPushAt = maxTimestamp;
             }
         } catch (error) {
             console.warn('上传观看记录失败:', error);
@@ -160,7 +171,10 @@
             clearForm();
             updateUI();
             showMessage(successMessage, 'success');
+            // 首次登录/注册做一次全量合并上传，之后只传变化的条目
+            state.lastPushAt = 0;
             await syncFromServer();
+            await pushHistory();
         } catch (error) {
             console.error('账号操作失败:', error);
             showMessage('网络错误，请稍后重试', 'error');
@@ -222,7 +236,11 @@
             state.user = null;
         }
         updateUI();
-        if (state.user) syncFromServer();
+        if (state.user) {
+            state.lastPushAt = 0;
+            await syncFromServer();
+            await pushHistory();
+        }
     }
 
     async function changePassword() {
