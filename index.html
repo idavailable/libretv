@@ -180,8 +180,6 @@
                            class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
                     <input id="accountPassword" type="password" placeholder="密码" autocomplete="current-password"
                            class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
-                    <input id="accountInviteCode" type="text" placeholder="邀请码（注册时填写）" autocomplete="off"
-                           class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
                     <div class="flex space-x-2">
                         <button onclick="Account.login()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">登录</button>
                         <button onclick="Account.register()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">注册</button>
@@ -445,6 +443,7 @@
     </script>
     <!-- 用 defer 并行下载脚本（执行顺序仍按下面的先后顺序），
          避免 13 个脚本串行请求造成的首屏等待 -->
+    <script defer src="js/logger.js"></script>
     <script defer src="js/config.js"></script>
     <script defer src="js/proxy-auth.js"></script>
     <script defer src="js/customer_site.js"></script>

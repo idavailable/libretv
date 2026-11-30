@@ -11,6 +11,7 @@ export async function onRequest(context) {
   // /api/auth、/api/history、/api/site-auth 是 Pages Functions 接口，不能被源码拦截规则误伤
   const isApiRoute = pathname.startsWith('/api/auth') ||
     pathname.startsWith('/api/history') ||
+    pathname.startsWith('/api/log') ||
     pathname.startsWith('/api/site-auth');
   if (!isApiRoute && PRIVATE_PATHS.test(pathname)) {
     return new Response('Not Found', { status: 404 });

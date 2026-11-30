@@ -325,6 +325,43 @@ async function handleHistoryPut(request, env, user) {
     return json({ ok: true, synced: rows.length });
 }
 
+async function handleLogPost(request, env) {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!(await checkRateLimit(env.DB, 'log:' + ip, 30, 60 * 1000))) {
+        return json({ ok: false, error: '请求过于频繁' }, 429);
+    }
+
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ ok: false, error: '请求格式错误' }, 400);
+    }
+
+    const message = String(body?.message || '').slice(0, 500);
+    if (!message) return json({ ok: true });
+
+    await env.DB.prepare(
+        'INSERT INTO app_logs (level, message, page, ua, ip, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(
+        String(body?.level || 'error').slice(0, 20),
+        message,
+        String(body?.page || '').slice(0, 300),
+        String(request.headers.get('user-agent') || '').slice(0, 300),
+        ip,
+        Date.now()
+    ).run();
+
+    return json({ ok: true });
+}
+
+async function handleLogGet(env) {
+    const result = await env.DB.prepare(
+        'SELECT id, level, message, page, ua, ip, created_at FROM app_logs ORDER BY id DESC LIMIT 200'
+    ).all();
+    return json({ ok: true, items: result.results || [] });
+}
+
 export async function onRequest(context) {
     const { request, env } = context;
     if (!env.DB) return json({ ok: false, error: 'D1 未绑定' }, 500);
@@ -350,6 +387,14 @@ export async function onRequest(context) {
         const { user } = await requireUser(request, env);
         if (!user) return json({ ok: false, error: '请先登录' }, 401);
         return handleDeleteAccount(env, user);
+    }
+    if (route === 'log' && method === 'POST') return handleLogPost(request, env);
+    if (route === 'log' && method === 'GET') {
+        const { user } = await requireUser(request, env);
+        if (!user || user.username !== (env.ADMIN_USERNAME || 'admin')) {
+            return json({ ok: false, error: '无权限' }, 403);
+        }
+        return handleLogGet(env);
     }
 
     if (route === 'history' || route.startsWith('history/')) {

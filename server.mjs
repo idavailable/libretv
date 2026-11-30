@@ -33,6 +33,10 @@ const AUTH_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const ALLOW_QUERY_AUTH = process.env.ALLOW_QUERY_AUTH === 'true';
 const MAX_REDIRECTS = 5;
 
+// 自建日志目录（Docker 部署可挂载持久化）
+const LOG_DIR = path.join(__dirname, 'logs');
+fs.mkdirSync(LOG_DIR, { recursive: true });
+
 const log = (...args) => {
   if (config.debug) {
     console.log('[DEBUG]', ...args);
@@ -246,6 +250,35 @@ app.get('/api/auth/status', (req, res) => {
   });
 });
 
+// 前端异常日志：追加写入 logs/app.log（单 IP 每分钟最多 30 条）
+const logHits = new Map();
+app.post('/api/log', express.json({ limit: '8kb' }), (req, res) => {
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  let record = logHits.get(ip);
+  if (!record || now > record.resetAt) {
+    record = { count: 0, resetAt: now + 60 * 1000 };
+    logHits.set(ip, record);
+  }
+  if (record.count >= 30) return res.status(429).json({ ok: false });
+  record.count += 1;
+
+  const message = String(req.body?.message || '').slice(0, 500);
+  if (!message) return res.json({ ok: true });
+
+  const line = JSON.stringify({
+    at: new Date().toISOString(),
+    level: String(req.body?.level || 'error').slice(0, 20),
+    message,
+    page: String(req.body?.page || '').slice(0, 300),
+    stack: String(req.body?.stack || '').slice(0, 1500),
+    ua: String(req.headers['user-agent'] || '').slice(0, 300),
+    ip
+  });
+  fs.appendFile(path.join(LOG_DIR, 'app.log'), line + '\n', () => {});
+  res.json({ ok: true });
+});
+
 // ---------- 目标地址校验（防 SSRF） ----------
 
 const BLOCKED_HOSTNAMES = new Set([
@@ -379,6 +412,8 @@ async function safeFetch(targetUrl, headers) {
 // 验证代理请求的鉴权：优先校验 HttpOnly 会话 Cookie；
 // 仅在 ALLOW_QUERY_AUTH=true 时兼容旧的 ?auth=<sha256>&t=<ts> 方案。
 function validateProxyAuth(req) {
+  // 未设置访问密码时（注册制部署），代理对所有人开放
+  if (!config.password) return true;
   if (verifyAuthCookie(req)) return true;
 
   if (!ALLOW_QUERY_AUTH) {

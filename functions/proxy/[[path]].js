@@ -77,10 +77,9 @@ export async function onRequest(context) {
     // 验证代理请求的鉴权：优先服务端会话 Cookie；
     // 仅在显式设置 ALLOW_QUERY_AUTH=true 时兼容旧的 ?auth=<sha256> 方案。
     async function validateAuth(request, env) {
-        if (!env.PASSWORD) {
-            console.error('服务器未设置 PASSWORD 环境变量，代理访问被拒绝');
-            return false;
-        }
+        // 站点已改为注册制、不再设置访问密码：此时代理对所有人开放
+        // （未登录用户的 30 秒限制由播放器控制）。
+        if (!env.PASSWORD) return true;
         if (await verifySiteSession(request, env)) return true;
 
         if (env.ALLOW_QUERY_AUTH === 'true') {

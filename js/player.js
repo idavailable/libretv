@@ -637,6 +637,7 @@ function initPlayer(videoUrl) {
     // 播放器加载完成后初始隐藏工具栏
     art.on('ready', () => {
         hideControls();
+        setupAnonymousPreviewLimit();
     });
 
     // 全屏 Web 模式处理
@@ -1792,5 +1793,82 @@ async function switchToResource(sourceKey, vodId) {
         showToast('切换资源失败，请稍后重试', 'error');
     } finally {
         hideLoading();
+    }
+}
+
+// 未登录仅可试看 30 秒：按视频累计播放时长（同一标签页内有效），
+// 达到上限后暂停并提示登录/注册。
+const ANON_PREVIEW_SECONDS = 30;
+
+function setupAnonymousPreviewLimit() {
+    if (!art || !art.video) return;
+    const video = art.video;
+    const storageKey = 'anonPreviewSeconds_' + (getVideoId() || location.pathname);
+    let accumulated = 0;
+    let lastTime = null;
+    let blocked = false;
+
+    try {
+        accumulated = parseFloat(sessionStorage.getItem(storageKey) || '0') || 0;
+    } catch {
+        accumulated = 0;
+    }
+
+    const isLoggedIn = () => !!(window.Account && window.Account.user);
+
+    const showGate = () => {
+        if (document.getElementById('anonPreviewGate')) return;
+        const gate = document.createElement('div');
+        gate.id = 'anonPreviewGate';
+        gate.className = 'fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-4';
+        gate.innerHTML = `
+            <div class="bg-[#151515] border border-[#333] rounded-xl p-6 max-w-sm w-full text-center">
+                <h3 class="text-lg font-semibold text-white mb-2">未登录仅可试看 30 秒</h3>
+                <p class="text-sm text-gray-400 mb-4">注册账号后可继续观看，并同步观看记录。</p>
+                <a href="/?account=1&login=1" class="block w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">登录 / 注册</a>
+            </div>
+        `;
+        document.body.appendChild(gate);
+    };
+
+    const blockPlayback = () => {
+        if (blocked) {
+            video.pause();
+            showGate();
+        }
+    };
+
+    video.addEventListener('play', blockPlayback);
+    video.addEventListener('timeupdate', () => {
+        if (isLoggedIn()) {
+            lastTime = video.currentTime;
+            return;
+        }
+        if (blocked) return;
+
+        if (lastTime !== null && !video.paused) {
+            const delta = video.currentTime - lastTime;
+            if (delta > 0 && delta < 2) {
+                accumulated += delta;
+                try {
+                    sessionStorage.setItem(storageKey, String(accumulated));
+                } catch {
+                    // 忽略存储失败
+                }
+            }
+        }
+        lastTime = video.currentTime;
+
+        if (accumulated >= ANON_PREVIEW_SECONDS) {
+            blocked = true;
+            video.pause();
+            showGate();
+        }
+    });
+
+    if (accumulated >= ANON_PREVIEW_SECONDS) {
+        blocked = true;
+        video.pause();
+        showGate();
     }
 }

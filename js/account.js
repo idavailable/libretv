@@ -139,19 +139,16 @@
     function readForm() {
         const username = (document.getElementById('accountUsername')?.value || '').trim();
         const password = document.getElementById('accountPassword')?.value || '';
-        const code = (document.getElementById('accountInviteCode')?.value || '').trim();
-        return { username, password, code };
+        return { username, password };
     }
 
     function clearForm() {
         const password = document.getElementById('accountPassword');
         if (password) password.value = '';
-        const code = document.getElementById('accountInviteCode');
-        if (code) code.value = '';
     }
 
     async function submit(path, successMessage) {
-        const { username, password, code } = readForm();
+        const { username, password } = readForm();
         if (!username || !password) {
             showMessage('请输入用户名和密码', 'warning');
             return;
@@ -160,7 +157,7 @@
             const response = await api(path, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password, code })
+                body: JSON.stringify({ username, password })
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.ok) {

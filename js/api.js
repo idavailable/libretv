@@ -624,6 +624,7 @@ async function handleMultipleCustomSearch(searchQuery, customApiUrls) {
         // 这些是真实后端接口，不能被前端搜索拦截器处理
         if (requestUrl.pathname.startsWith('/api/auth') ||
             requestUrl.pathname.startsWith('/api/site-auth') ||
+            requestUrl.pathname.startsWith('/api/log') ||
             requestUrl.pathname.startsWith('/api/history')) {
             return originalFetch.apply(this, arguments);
         }

@@ -1,8 +1,9 @@
 # Trae 生成的 html 分享包（构建产物，不入库）
 .trae-html-share-packages/
 
-# D1 备份文件
+# D1 备份文件与本地日志
 backups/
+logs/
 
 # Logs
 *.log

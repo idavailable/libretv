@@ -84,6 +84,10 @@ document.addEventListener('DOMContentLoaded', function() {
             if (typeof toggleSettings === 'function') toggleSettings();
             const section = document.getElementById('accountSection');
             if (section) section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (urlParams.get('login') === '1') {
+                const username = document.getElementById('accountUsername');
+                if (username) username.focus();
+            }
         }, 500);
     }
 });

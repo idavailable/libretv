@@ -34,3 +34,16 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   count     INTEGER NOT NULL DEFAULT 0,
   reset_at  INTEGER NOT NULL
 );
+
+-- 前端异常 / 错误日志（自建日志）
+CREATE TABLE IF NOT EXISTS app_logs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  level      TEXT,
+  message    TEXT,
+  page       TEXT,
+  ua         TEXT,
+  ip         TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_logs_time ON app_logs(created_at DESC);
