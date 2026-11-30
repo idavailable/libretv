@@ -638,6 +638,10 @@ function initPlayer(videoUrl) {
     art.on('ready', () => {
         hideControls();
         setupAnonymousPreviewLimit();
+
+        // 登录后跳回播放页时恢复进度
+        const resumeAt = parseFloat(new URLSearchParams(location.search).get('pos') || '0');
+        if (resumeAt > 0) art.currentTime = resumeAt;
     });
 
     // 全屏 Web 模式处理
@@ -1802,6 +1806,8 @@ const ANON_PREVIEW_SECONDS = 30;
 
 function setupAnonymousPreviewLimit() {
     if (!art || !art.video) return;
+    if (window.__anonPreviewSetup) return;
+    window.__anonPreviewSetup = true;
     const video = art.video;
     const storageKey = 'anonPreviewSeconds_' + (getVideoId() || location.pathname);
     let accumulated = 0;
@@ -1821,6 +1827,10 @@ function setupAnonymousPreviewLimit() {
 
     const showGate = () => {
         if (document.getElementById('anonPreviewGate')) return;
+        // 带上当前进度，登录后回到播放页并续播
+        const backUrl = new URL(location.href);
+        backUrl.searchParams.set('pos', String(Math.floor(video.currentTime || 0)));
+        const next = encodeURIComponent(backUrl.pathname + backUrl.search);
         const gate = document.createElement('div');
         gate.id = 'anonPreviewGate';
         gate.className = 'fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-4';
@@ -1828,7 +1838,7 @@ function setupAnonymousPreviewLimit() {
             <div class="bg-[#151515] border border-[#333] rounded-xl p-6 max-w-sm w-full text-center">
                 <h3 class="text-lg font-semibold text-white mb-2">未登录仅可试看 30 秒</h3>
                 <p class="text-sm text-gray-400 mb-4">注册账号后可继续观看，并同步观看记录。</p>
-                <a href="/?account=1&login=1" class="block w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">登录 / 注册</a>
+                <a href="/?account=1&login=1&next=${next}" class="block w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">登录 / 注册</a>
             </div>
         `;
         document.body.appendChild(gate);

@@ -184,6 +184,7 @@
                         <button onclick="Account.login()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">登录</button>
                         <button onclick="Account.register()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">注册</button>
                     </div>
+                    <button onclick="Account.resetPassword()" class="w-full text-xs text-gray-400 hover:text-white py-1">忘记密码 / 用恢复码重置</button>
                 </div>
                 <div id="accountLoggedIn" class="hidden space-y-2">
                     <p class="text-xs text-gray-400">当前账号：<span id="accountName" class="text-white"></span></p>
@@ -195,6 +196,8 @@
                         <button onclick="Account.changePassword()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">修改密码</button>
                         <button onclick="Account.deleteAccount()" class="flex-1 bg-red-600 hover:bg-red-700 text-white px-2 py-1 rounded text-xs">注销账号</button>
                     </div>
+                    <button onclick="Account.regenerateRecovery()" class="w-full text-xs text-gray-400 hover:text-white py-1">生成新恢复码</button>
+                    <a href="/logs.html" class="block text-center text-xs text-gray-400 hover:text-white py-1">查看运行日志</a>
                 </div>
             </div>
 

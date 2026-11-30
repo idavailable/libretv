@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>运行日志 - LibreTV</title>
+    <style>
+        :root { color-scheme: dark; }
+        body { margin: 0; padding: 24px; background: #0f0f0f; color: #e5e5e5; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        h1 { font-size: 18px; margin: 0 0 16px; }
+        .bar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+        button, a { background: #2a2a2a; color: #e5e5e5; border: 1px solid #3a3a3a; border-radius: 6px; padding: 6px 12px; cursor: pointer; text-decoration: none; font-size: 13px; }
+        button:hover, a:hover { background: #3a3a3a; }
+        #status { color: #888; font-size: 13px; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #262626; vertical-align: top; }
+        th { color: #888; font-weight: 500; position: sticky; top: 0; background: #0f0f0f; }
+        td.level-error { color: #f87171; }
+        td.msg { white-space: pre-wrap; word-break: break-word; }
+        .muted { color: #666; }
+    </style>
+</head>
+<body>
+    <h1>运行日志（最近 200 条）</h1>
+    <div class="bar">
+        <button onclick="loadLogs()">刷新</button>
+        <a href="/">返回首页</a>
+        <span id="status">加载中…</span>
+    </div>
+    <table>
+        <thead>
+            <tr><th>时间</th><th>级别</th><th>页面</th><th>消息</th><th>IP / UA</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+    </table>
+    <script>
+        function esc(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        async function loadLogs() {
+            const status = document.getElementById('status');
+            const rows = document.getElementById('rows');
+            status.textContent = '加载中…';
+            try {
+                const response = await fetch('/api/log', { credentials: 'same-origin', cache: 'no-store' });
+                if (response.status === 403) {
+                    status.textContent = '无权限：请先用 admin 账号登录，再刷新本页。';
+                    rows.innerHTML = '';
+                    return;
+                }
+                const data = await response.json();
+                if (!response.ok || !data.ok) {
+                    status.textContent = data.error || ('加载失败 ' + response.status);
+                    return;
+                }
+                const items = data.items || [];
+                status.textContent = items.length + ' 条';
+                rows.innerHTML = items.map(function (item) {
+                    const time = new Date(item.created_at).toLocaleString();
+                    return '<tr>' +
+                        '<td class="muted">' + esc(time) + '</td>' +
+                        '<td class="level-' + esc(item.level) + '">' + esc(item.level) + '</td>' +
+                        '<td class="muted">' + esc(item.page) + '</td>' +
+                        '<td class="msg">' + esc(item.message) +
+                            (item.stack ? '<br><span class="muted">' + esc(item.stack) + '</span>' : '') + '</td>' +
+                        '<td class="muted">' + esc(item.ip) + '<br>' + esc(item.ua) + '</td>' +
+                    '</tr>';
+                }).join('');
+            } catch (error) {
+                status.textContent = '网络错误：' + error.message;
+            }
+        }
+
+        loadLogs();
+    </script>
+</body>
+</html>

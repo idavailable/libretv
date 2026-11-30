@@ -10,6 +10,28 @@
         });
     }
 
+    // 每个账号记住上次同步到的时间点，刷新页面后也能继续增量上传
+    function pushStateKey() {
+        return state.user ? `libretv_lastPushAt_${state.user.id}` : '';
+    }
+
+    function loadPushState() {
+        try {
+            state.lastPushAt = Number(localStorage.getItem(pushStateKey())) || 0;
+        } catch {
+            state.lastPushAt = 0;
+        }
+    }
+
+    function savePushState(timestamp) {
+        try {
+            const key = pushStateKey();
+            if (key) localStorage.setItem(key, String(timestamp));
+        } catch {
+            // 忽略存储失败
+        }
+    }
+
     function getLocalHistory() {
         try {
             return JSON.parse(localStorage.getItem('viewingHistory') || '[]');
@@ -102,6 +124,7 @@
                 console.warn('上传观看记录失败:', data.error || response.status);
             } else {
                 state.lastPushAt = maxTimestamp;
+                savePushState(maxTimestamp);
             }
         } catch (error) {
             console.warn('上传观看记录失败:', error);
@@ -168,10 +191,18 @@
             clearForm();
             updateUI();
             showMessage(successMessage, 'success');
-            // 首次登录/注册做一次全量合并上传，之后只传变化的条目
-            state.lastPushAt = 0;
+            if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
+            // 先合并云端记录，再按本机记录过的同步点上传变化的条目
+            loadPushState();
             await syncFromServer();
             await pushHistory();
+
+            // 从试看/播放页跳来登录的，登录成功后回到原页面续播
+            const next = new URLSearchParams(location.search).get('next');
+            if (next && next.startsWith('/')) {
+                location.href = next;
+                return;
+            }
         } catch (error) {
             console.error('账号操作失败:', error);
             showMessage('网络错误，请稍后重试', 'error');
@@ -236,7 +267,7 @@
         }
         updateUI();
         if (state.user) {
-            state.lastPushAt = 0;
+            loadPushState();
             await syncFromServer();
             await pushHistory();
         }
@@ -260,6 +291,60 @@
                 return;
             }
             showMessage('密码已修改', 'success');
+        } catch {
+            showMessage('网络错误，请稍后重试', 'error');
+        }
+    }
+
+    function showRecoveryCode(code) {
+        window.alert('请立即保存恢复码，忘记密码时唯一凭据（只显示这一次）：\n\n' + code);
+    }
+
+    async function resetPassword() {
+        const username = window.prompt('请输入用户名');
+        if (!username) return;
+        const recoveryCode = window.prompt('请输入恢复码（格式 XXXX-XXXX-XXXX）');
+        if (!recoveryCode) return;
+        const newPassword = window.prompt('请输入新密码（6-72 位）');
+        if (!newPassword) return;
+
+        try {
+            const response = await api('/api/auth/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, recoveryCode, newPassword })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+                showMessage(data.error || '重置失败', 'error');
+                return;
+            }
+            state.user = data.user;
+            loadPushState();
+            updateUI();
+            showMessage('密码已重置并自动登录', 'success');
+            if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
+        } catch {
+            showMessage('网络错误，请稍后重试', 'error');
+        }
+    }
+
+    async function regenerateRecovery() {
+        if (!state.user) return;
+        const currentPassword = window.prompt('请输入当前密码以生成新的恢复码');
+        if (!currentPassword) return;
+        try {
+            const response = await api('/api/auth/recovery', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ currentPassword })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+                showMessage(data.error || '生成失败', 'error');
+                return;
+            }
+            showRecoveryCode(data.recoveryCode);
         } catch {
             showMessage('网络错误，请稍后重试', 'error');
         }
@@ -295,6 +380,8 @@
         clearRemote,
         changePassword,
         deleteAccount,
+        resetPassword,
+        regenerateRecovery,
         get user() { return state.user; }
     };
 

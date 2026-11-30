@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS users (
   salt          TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   iterations    INTEGER NOT NULL DEFAULT 10000,
+  session_version INTEGER NOT NULL DEFAULT 1,
+  recovery_hash TEXT,
   created_at    INTEGER NOT NULL
 );
 

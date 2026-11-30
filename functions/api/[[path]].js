@@ -58,6 +58,25 @@ function sessionCookie(value, maxAge = SESSION_TTL_SECONDS) {
     return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRecoveryCode() {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    let raw = '';
+    for (const byte of bytes) raw += RECOVERY_ALPHABET[byte % RECOVERY_ALPHABET.length];
+    return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+function normalizeRecoveryCode(code) {
+    return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+async function sha256Hex(value) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return bytesToHex(new Uint8Array(digest));
+}
+
 async function hashPassword(password, saltHex, iterations) {
     const key = await crypto.subtle.importKey(
         'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']
@@ -77,27 +96,27 @@ async function sessionKey(env) {
     );
 }
 
-async function createSession(userId, env) {
+async function createSession(userId, sessionVersion, env) {
     const expires = Date.now() + SESSION_TTL_SECONDS * 1000;
-    const payload = `${userId}.${expires}`;
+    const payload = `${userId}.${sessionVersion}.${expires}`;
     const key = await sessionKey(env);
     const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
     return `${payload}.${bytesToHex(new Uint8Array(signature))}`;
 }
 
-async function readSessionUserId(request, env) {
+async function readSession(request, env) {
     const token = getCookie(request, SESSION_COOKIE);
     if (!token) return null;
     const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const [userId, expires, signature] = parts;
+    if (parts.length !== 4) return null;
+    const [userId, version, expires, signature] = parts;
     const expiresAt = parseInt(expires, 10);
     if (!userId || !Number.isFinite(expiresAt) || expiresAt < Date.now()) return null;
     if (!(env.AUTH_SECRET || env.PASSWORD)) return null;
 
     const key = await sessionKey(env);
     const expected = await crypto.subtle.sign(
-        'HMAC', key, new TextEncoder().encode(`${userId}.${expires}`)
+        'HMAC', key, new TextEncoder().encode(`${userId}.${version}.${expires}`)
     );
     const expectedHex = bytesToHex(new Uint8Array(expected));
     if (expectedHex.length !== signature.length) return null;
@@ -105,17 +124,19 @@ async function readSessionUserId(request, env) {
     for (let i = 0; i < expectedHex.length; i++) {
         diff |= expectedHex.charCodeAt(i) ^ signature.charCodeAt(i);
     }
-    return diff === 0 ? userId : null;
+    return diff === 0 ? { userId, version: parseInt(version, 10) || 1 } : null;
 }
 
 async function requireUser(request, env) {
-    const userId = await readSessionUserId(request, env);
-    if (!userId) return { user: null };
+    const session = await readSession(request, env);
+    if (!session) return { user: null };
     const user = await env.DB
-        .prepare('SELECT id, username FROM users WHERE id = ?')
-        .bind(userId)
+        .prepare('SELECT id, username, session_version FROM users WHERE id = ?')
+        .bind(session.userId)
         .first();
-    return { user: user || null };
+    // 改密码 / 注销后 session_version 递增，旧设备上的 Cookie 立即失效
+    if (!user || (user.session_version || 1) !== session.version) return { user: null };
+    return { user };
 }
 
 function clientKey(request) {
@@ -196,22 +217,27 @@ async function handleRegister(request, env) {
     }
 
     const existing = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
-    if (existing) return json({ ok: false, error: '用户名已存在' }, 409);
+    // 不直接暴露“用户名已存在”，降低账号枚举
+    if (existing) return json({ ok: false, error: '注册失败，请更换用户名重试' }, 409);
 
+    const iterations = Number(env.PBKDF2_ITERATIONS) || PBKDF2_ITERATIONS;
     const salt = randomHex(16);
-    const passwordHash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
+    const passwordHash = await hashPassword(password, salt, iterations);
     const id = crypto.randomUUID();
+    const recoveryCode = generateRecoveryCode();
+    const recoveryHash = await sha256Hex(normalizeRecoveryCode(recoveryCode));
     try {
         await env.DB.prepare(
-            'INSERT INTO users (id, username, salt, password_hash, iterations, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-        ).bind(id, username, salt, passwordHash, PBKDF2_ITERATIONS, Date.now()).run();
+            'INSERT INTO users (id, username, salt, password_hash, iterations, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).bind(id, username, salt, passwordHash, iterations, recoveryHash, Date.now()).run();
     } catch {
-        return json({ ok: false, error: '用户名已存在' }, 409);
+        return json({ ok: false, error: '注册失败，请更换用户名重试' }, 409);
     }
 
     await resetLoginRate(request, env);
-    const token = await createSession(id, env);
-    return json({ ok: true, user: { id, username } }, 200, { 'Set-Cookie': sessionCookie(token) });
+    const token = await createSession(id, 1, env);
+    // recoveryCode 只在本次响应返回一次，用于忘记密码时找回
+    return json({ ok: true, user: { id, username }, recoveryCode }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
 async function handleLogin(request, env) {
@@ -230,7 +256,7 @@ async function handleLogin(request, env) {
     if (!username || !password) return json({ ok: false, error: '请输入用户名和密码' }, 400);
 
     const user = await env.DB.prepare(
-        'SELECT id, username, salt, password_hash, iterations FROM users WHERE username = ?'
+        'SELECT id, username, salt, password_hash, iterations, session_version FROM users WHERE username = ?'
     ).bind(username).first();
     if (!user) return json({ ok: false, error: '用户名或密码错误' }, 401);
 
@@ -238,7 +264,7 @@ async function handleLogin(request, env) {
     if (hash !== user.password_hash) return json({ ok: false, error: '用户名或密码错误' }, 401);
 
     await resetLoginRate(request, env);
-    const token = await createSession(user.id, env);
+    const token = await createSession(user.id, user.session_version || 1, env);
     return json({ ok: true, user: { id: user.id, username: user.username } }, 200, {
         'Set-Cookie': sessionCookie(token)
     });
@@ -267,13 +293,17 @@ async function handleChangePassword(request, env, user) {
         return json({ ok: false, error: '当前密码错误' }, 401);
     }
 
+    const iterations = Number(env.PBKDF2_ITERATIONS) || PBKDF2_ITERATIONS;
     const salt = randomHex(16);
-    const passwordHash = await hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+    const passwordHash = await hashPassword(newPassword, salt, iterations);
+    const nextVersion = (user.session_version || 1) + 1;
     await env.DB.prepare(
-        'UPDATE users SET salt = ?, password_hash = ?, iterations = ? WHERE id = ?'
-    ).bind(salt, passwordHash, PBKDF2_ITERATIONS, user.id).run();
+        'UPDATE users SET salt = ?, password_hash = ?, iterations = ?, session_version = ? WHERE id = ?'
+    ).bind(salt, passwordHash, iterations, nextVersion, user.id).run();
 
-    return json({ ok: true });
+    // 其他设备上的旧会话立即失效；当前设备换发新 Cookie，避免被自己踢下线
+    const token = await createSession(user.id, nextVersion, env);
+    return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
 async function handleDeleteAccount(env, user) {
@@ -282,6 +312,78 @@ async function handleDeleteAccount(env, user) {
         env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id)
     ]);
     return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0) });
+}
+
+async function handleResetPassword(request, env) {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!(await checkRateLimit(env.DB, 'reset:' + ip, 5, 10 * 60 * 1000))) {
+        return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
+    }
+
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ ok: false, error: '请求格式错误' }, 400);
+    }
+
+    const username = String(body?.username || '').trim();
+    const recoveryCode = normalizeRecoveryCode(body?.recoveryCode);
+    const newPassword = String(body?.newPassword || '');
+    if (newPassword.length < 6 || newPassword.length > 72) {
+        return json({ ok: false, error: '新密码长度需为 6-72 位' }, 400);
+    }
+
+    const user = await env.DB.prepare(
+        'SELECT id, username, session_version, recovery_hash FROM users WHERE username = ?'
+    ).bind(username).first();
+    if (!user || !user.recovery_hash || (await sha256Hex(recoveryCode)) !== user.recovery_hash) {
+        return json({ ok: false, error: '用户名或恢复码错误' }, 401);
+    }
+
+    const iterations = Number(env.PBKDF2_ITERATIONS) || PBKDF2_ITERATIONS;
+    const salt = randomHex(16);
+    const passwordHash = await hashPassword(newPassword, salt, iterations);
+    const nextVersion = (user.session_version || 1) + 1;
+    // 恢复码一次性使用，重置成功后换发新的
+    const nextRecoveryCode = generateRecoveryCode();
+    const nextRecoveryHash = await sha256Hex(normalizeRecoveryCode(nextRecoveryCode));
+
+    await env.DB.prepare(
+        'UPDATE users SET salt = ?, password_hash = ?, iterations = ?, session_version = ?, recovery_hash = ? WHERE id = ?'
+    ).bind(salt, passwordHash, iterations, nextVersion, nextRecoveryHash, user.id).run();
+
+    await resetRateLimit(env.DB, 'reset:' + ip);
+    const token = await createSession(user.id, nextVersion, env);
+    return json({
+        ok: true,
+        user: { id: user.id, username: user.username },
+        recoveryCode: nextRecoveryCode
+    }, 200, { 'Set-Cookie': sessionCookie(token) });
+}
+
+async function handleRegenerateRecovery(request, env, user) {
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ ok: false, error: '请求格式错误' }, 400);
+    }
+    const currentPassword = String(body?.currentPassword || '');
+    const row = await env.DB.prepare(
+        'SELECT salt, password_hash, iterations FROM users WHERE id = ?'
+    ).bind(user.id).first();
+    if (!row) return json({ ok: false, error: '账号不存在' }, 404);
+    const currentHash = await hashPassword(currentPassword, row.salt, row.iterations || PBKDF2_ITERATIONS);
+    if (currentHash !== row.password_hash) {
+        return json({ ok: false, error: '当前密码错误' }, 401);
+    }
+
+    const recoveryCode = generateRecoveryCode();
+    const recoveryHash = await sha256Hex(normalizeRecoveryCode(recoveryCode));
+    await env.DB.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?')
+        .bind(recoveryHash, user.id).run();
+    return json({ ok: true, recoveryCode });
 }
 
 async function handleHistoryGet(request, env, user) {
@@ -359,6 +461,19 @@ async function handleLogPost(request, env) {
         Date.now()
     ).run();
 
+    // 采样清理：日志保留 30 天，限流表清理过期行，避免无限增长
+    if (Math.random() < 0.2) {
+        const expiry = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        try {
+            await env.DB.batch([
+                env.DB.prepare('DELETE FROM app_logs WHERE created_at < ?').bind(expiry),
+                env.DB.prepare('DELETE FROM login_attempts WHERE reset_at < ?').bind(Date.now() - 24 * 60 * 60 * 1000)
+            ]);
+        } catch {
+            // 清理失败不影响日志写入
+        }
+    }
+
     return json({ ok: true });
 }
 
@@ -394,6 +509,12 @@ export async function onRequest(context) {
         const { user } = await requireUser(request, env);
         if (!user) return json({ ok: false, error: '请先登录' }, 401);
         return handleDeleteAccount(env, user);
+    }
+    if (route === 'auth/reset' && method === 'POST') return handleResetPassword(request, env);
+    if (route === 'auth/recovery' && method === 'POST') {
+        const { user } = await requireUser(request, env);
+        if (!user) return json({ ok: false, error: '请先登录' }, 401);
+        return handleRegenerateRecovery(request, env, user);
     }
     if (route === 'log' && method === 'POST') return handleLogPost(request, env);
     if (route === 'log' && method === 'GET') {
