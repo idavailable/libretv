@@ -248,6 +248,8 @@
                 showMessage(data.error || '操作失败', 'error');
                 return;
             }
+            // 注册成功后 token 已被消费，重置以便再次注册时有新 token
+            if (requireCaptcha) resetTurnstile();
             state.user = data.user;
             clearForm();
             updateUI();
@@ -482,7 +484,12 @@
         cancelAction,
         ready,
         get user() { return state.user; },
-        get available() { return window.__ACCOUNT_SUPPORTED__ === true; }
+        get available() {
+            if (window.__ACCOUNT_SUPPORTED__ === true) return true;
+            // Pages 部署一定带账号后端（站点鉴权走 /api/site-auth）。
+            // 账号接口失败或断网时也按“需要登录”处理，避免 fail-open 放行播放。
+            return !!(window.__ENV__ && window.__ENV__.SITE_AUTH_ENDPOINT === '/api/site-auth');
+        }
     };
 
     document.addEventListener('DOMContentLoaded', () => {
