@@ -10,7 +10,8 @@
     "dev": "nodemon server.mjs",
     "start": "node server.mjs",
     "build:css": "tailwindcss -i css/tailwind.input.css -o css/tailwind.generated.css --minify",
-    "backup:d1": "bash scripts/backup-d1.sh"
+    "backup:d1": "bash scripts/backup-d1.sh",
+    "test:smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "axios": "^1.9.0",
