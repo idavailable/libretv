@@ -8,7 +8,9 @@ export async function onRequest(context) {
   const { request, env, next } = context;
 
   const pathname = new URL(request.url).pathname;
-  if (PRIVATE_PATHS.test(pathname)) {
+  // /api/auth 与 /api/history 是 Pages Functions 接口，不能被源码拦截规则误伤
+  const isApiRoute = pathname.startsWith('/api/auth') || pathname.startsWith('/api/history');
+  if (!isApiRoute && PRIVATE_PATHS.test(pathname)) {
     return new Response('Not Found', { status: 404 });
   }
 

@@ -487,10 +487,16 @@ function deleteHistoryItem(encodedUrl) {
         const history = getViewingHistory();
 
         // 过滤掉要删除的项
+        const removed = history.find(item => item.url === url);
         const newHistory = history.filter(item => item.url !== url);
 
         // 保存回localStorage
         localStorage.setItem('viewingHistory', JSON.stringify(newHistory));
+
+        // 已登录时同步删除云端记录
+        if (removed && window.Account) {
+            window.Account.deleteRemote(removed.showIdentifier || removed.url);
+        }
 
         // 重新加载历史记录显示
         loadViewingHistory();
@@ -579,6 +585,7 @@ async function playFromHistory(url, title, episodeIndex, playbackPosition = 0) {
                         if (idx !== -1) {
                             history[idx] = { ...history[idx], ...historyItem }; // Merge, ensuring other properties are kept
                             localStorage.setItem('viewingHistory', JSON.stringify(history));
+                            window.Account?.scheduleHistorySync();
                             // console.log("观看历史中的剧集列表已更新。");
                         }
                     }
@@ -760,6 +767,8 @@ function addToViewingHistory(videoInfo) {
 
         // 保存到本地存储
         localStorage.setItem('viewingHistory', JSON.stringify(history));
+        // 已登录时同步到云端（防抖，避免频繁写 D1）
+        window.Account?.scheduleHistorySync();
     } catch (e) {
         // console.error('保存观看历史失败:', e);
     }
@@ -770,6 +779,7 @@ function clearViewingHistory() {
     try {
         localStorage.removeItem('viewingHistory');
         loadViewingHistory(); // 重新加载空的历史记录
+        window.Account?.clearRemote();
         showToast('观看历史已清空', 'success');
     } catch (e) {
         // console.error('清除观看历史失败:', e);

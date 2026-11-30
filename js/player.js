@@ -1167,6 +1167,7 @@ function saveToHistory() {
         if (history.length > 50) history.splice(50);
 
         localStorage.setItem('viewingHistory', JSON.stringify(history));
+        window.Account?.scheduleHistorySync();
     } catch (e) {
     }
 }
@@ -1261,6 +1262,8 @@ function saveCurrentProgress() {
                         history[idx].duration = duration;
                         history[idx].timestamp = Date.now();
                         localStorage.setItem('viewingHistory', JSON.stringify(history));
+                        // 播放进度变化频繁，云端同步用更长的节流时间
+                        window.Account?.scheduleHistorySync(30000);
                     }
                 }
             }

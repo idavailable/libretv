@@ -1,0 +1,226 @@
+// 观看记录账号与云同步（Cloudflare Pages Functions + D1）
+(function () {
+    const state = { user: null, syncing: false, timer: null };
+
+    function api(path, options = {}) {
+        return fetch(path, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            ...options
+        });
+    }
+
+    function getLocalHistory() {
+        try {
+            return JSON.parse(localStorage.getItem('viewingHistory') || '[]');
+        } catch {
+            return [];
+        }
+    }
+
+    function showMessage(message, type) {
+        if (typeof showToast === 'function') showToast(message, type || 'info');
+        else console.log(message);
+    }
+
+    function updateUI() {
+        const status = document.getElementById('accountStatus');
+        const loggedOut = document.getElementById('accountLoggedOut');
+        const loggedIn = document.getElementById('accountLoggedIn');
+        const name = document.getElementById('accountName');
+        if (!status) return;
+
+        if (state.user) {
+            status.textContent = '已登录：' + state.user.username;
+            if (loggedOut) loggedOut.classList.add('hidden');
+            if (loggedIn) loggedIn.classList.remove('hidden');
+            if (name) name.textContent = state.user.username;
+        } else {
+            status.textContent = '未登录（记录仅保存在本机）';
+            if (loggedOut) loggedOut.classList.remove('hidden');
+            if (loggedIn) loggedIn.classList.add('hidden');
+            if (name) name.textContent = '';
+        }
+    }
+
+    function mergeHistory(local, remote) {
+        const map = new Map();
+        const put = (item) => {
+            const key = item.showIdentifier || item.url || item.title;
+            if (!key) return;
+            const existing = map.get(key);
+            if (!existing || (Number(item.timestamp) || 0) >= (Number(existing.timestamp) || 0)) {
+                map.set(key, item);
+            }
+        };
+        local.forEach(put);
+        remote.forEach(put);
+        return Array.from(map.values())
+            .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
+            .slice(0, 50);
+    }
+
+    async function syncFromServer() {
+        if (!state.user) return;
+        try {
+            const response = await api('/api/history');
+            if (!response.ok) return;
+            const data = await response.json();
+            const merged = mergeHistory(getLocalHistory(), data.items || []);
+            localStorage.setItem('viewingHistory', JSON.stringify(merged));
+            if (typeof loadViewingHistory === 'function') loadViewingHistory();
+        } catch (error) {
+            console.warn('同步观看记录失败:', error);
+        }
+    }
+
+    async function pushHistory() {
+        if (!state.user || state.syncing) return;
+        state.syncing = true;
+        try {
+            const items = getLocalHistory().slice(0, 50);
+            const response = await api('/api/history', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items })
+            });
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                if (response.status === 401) {
+                    state.user = null;
+                    updateUI();
+                }
+                console.warn('上传观看记录失败:', data.error || response.status);
+            }
+        } catch (error) {
+            console.warn('上传观看记录失败:', error);
+        } finally {
+            state.syncing = false;
+        }
+    }
+
+    // 本地历史变化后延迟批量上传，避免播放时频繁写 D1。
+    // 结构性变化（新增/删除）用 1.5s，播放进度用 30s 节流。
+    function scheduleHistorySync(delayMs = 1500) {
+        if (!state.user) return;
+        clearTimeout(state.timer);
+        state.timer = setTimeout(pushHistory, delayMs);
+    }
+
+    async function deleteRemote(showIdentifier) {
+        if (!state.user || !showIdentifier) return;
+        try {
+            await api('/api/history/' + encodeURIComponent(showIdentifier), { method: 'DELETE' });
+        } catch (error) {
+            console.warn('删除云端记录失败:', error);
+        }
+    }
+
+    async function clearRemote() {
+        if (!state.user) return;
+        try {
+            await api('/api/history', { method: 'DELETE' });
+        } catch (error) {
+            console.warn('清空云端记录失败:', error);
+        }
+    }
+
+    function readForm() {
+        const username = (document.getElementById('accountUsername')?.value || '').trim();
+        const password = document.getElementById('accountPassword')?.value || '';
+        return { username, password };
+    }
+
+    function clearForm() {
+        const password = document.getElementById('accountPassword');
+        if (password) password.value = '';
+    }
+
+    async function submit(path, successMessage) {
+        const { username, password } = readForm();
+        if (!username || !password) {
+            showMessage('请输入用户名和密码', 'warning');
+            return;
+        }
+        try {
+            const response = await api(path, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+                showMessage(data.error || '操作失败', 'error');
+                return;
+            }
+            state.user = data.user;
+            clearForm();
+            updateUI();
+            showMessage(successMessage, 'success');
+            await syncFromServer();
+        } catch (error) {
+            console.error('账号操作失败:', error);
+            showMessage('网络错误，请稍后重试', 'error');
+        }
+    }
+
+    async function login() {
+        return submit('/api/auth/login', '登录成功，正在同步观看记录');
+    }
+
+    async function register() {
+        return submit('/api/auth/register', '注册成功，已自动登录');
+    }
+
+    async function logout() {
+        try {
+            await api('/api/auth/logout', { method: 'POST' });
+        } catch {
+            // 忽略网络错误
+        }
+        state.user = null;
+        updateUI();
+        showMessage('已退出账号（本机记录保留）', 'info');
+    }
+
+    async function syncNow() {
+        if (!state.user) {
+            showMessage('请先登录账号', 'warning');
+            return;
+        }
+        await syncFromServer();
+        await pushHistory();
+        showMessage('观看记录已同步', 'success');
+    }
+
+    async function loadMe() {
+        try {
+            const response = await api('/api/auth/me');
+            if (!response.ok) return;
+            const data = await response.json();
+            state.user = data.user || null;
+        } catch {
+            state.user = null;
+        }
+        updateUI();
+        if (state.user) syncFromServer();
+    }
+
+    window.Account = {
+        login,
+        register,
+        logout,
+        syncNow,
+        syncFromServer,
+        scheduleHistorySync,
+        pushHistory,
+        deleteRemote,
+        clearRemote,
+        get user() { return state.user; }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        updateUI();
+        loadMe();
+    });
+})();

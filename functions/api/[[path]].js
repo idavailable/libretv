@@ -1,0 +1,321 @@
+// /api/auth/*  账号注册 / 登录 / 登出 / 当前用户
+// /api/history 观看记录同步（需登录）
+// 运行在 Cloudflare Pages Functions，使用 D1 绑定 DB。
+
+const SESSION_COOKIE = 'ltv_user';
+const SESSION_TTL_SECONDS = 90 * 24 * 60 * 60;
+const PBKDF2_ITERATIONS = 10000;
+const MAX_HISTORY_ITEMS = 100;
+
+const loginAttempts = new Map();
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+
+function json(data, status = 200, headers = {}) {
+    return new Response(JSON.stringify(data), {
+        status,
+        headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            ...headers
+        }
+    });
+}
+
+function bytesToHex(bytes) {
+    return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex) {
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(hex.substr(i * 2, 2), 16);
+    }
+    return out;
+}
+
+function randomHex(size = 16) {
+    const bytes = new Uint8Array(size);
+    crypto.getRandomValues(bytes);
+    return bytesToHex(bytes);
+}
+
+function getCookie(request, name) {
+    const header = request.headers.get('Cookie') || '';
+    for (const part of header.split(';')) {
+        const index = part.indexOf('=');
+        if (index < 0) continue;
+        if (part.slice(0, index).trim() === name) {
+            try {
+                return decodeURIComponent(part.slice(index + 1).trim());
+            } catch {
+                return null;
+            }
+        }
+    }
+    return null;
+}
+
+function sessionCookie(value, maxAge = SESSION_TTL_SECONDS) {
+    return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+async function hashPassword(password, saltHex, iterations) {
+    const key = await crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']
+    );
+    const bits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt: hexToBytes(saltHex), iterations, hash: 'SHA-256' },
+        key,
+        256
+    );
+    return bytesToHex(new Uint8Array(bits));
+}
+
+async function sessionKey(env) {
+    const secret = 'libretv-session:' + (env.AUTH_SECRET || env.PASSWORD || '');
+    return crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']
+    );
+}
+
+async function createSession(userId, env) {
+    const expires = Date.now() + SESSION_TTL_SECONDS * 1000;
+    const payload = `${userId}.${expires}`;
+    const key = await sessionKey(env);
+    const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
+    return `${payload}.${bytesToHex(new Uint8Array(signature))}`;
+}
+
+async function readSessionUserId(request, env) {
+    const token = getCookie(request, SESSION_COOKIE);
+    if (!token) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [userId, expires, signature] = parts;
+    const expiresAt = parseInt(expires, 10);
+    if (!userId || !Number.isFinite(expiresAt) || expiresAt < Date.now()) return null;
+    if (!(env.AUTH_SECRET || env.PASSWORD)) return null;
+
+    const key = await sessionKey(env);
+    const expected = await crypto.subtle.sign(
+        'HMAC', key, new TextEncoder().encode(`${userId}.${expires}`)
+    );
+    const expectedHex = bytesToHex(new Uint8Array(expected));
+    if (expectedHex.length !== signature.length) return null;
+    let diff = 0;
+    for (let i = 0; i < expectedHex.length; i++) {
+        diff |= expectedHex.charCodeAt(i) ^ signature.charCodeAt(i);
+    }
+    return diff === 0 ? userId : null;
+}
+
+async function requireUser(request, env) {
+    const userId = await readSessionUserId(request, env);
+    if (!userId) return { user: null };
+    const user = await env.DB
+        .prepare('SELECT id, username FROM users WHERE id = ?')
+        .bind(userId)
+        .first();
+    return { user: user || null };
+}
+
+function checkLoginRate(request) {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const now = Date.now();
+    let record = loginAttempts.get(ip);
+    if (!record || now > record.resetAt) {
+        record = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+        loginAttempts.set(ip, record);
+    }
+    if (record.count >= LOGIN_MAX_ATTEMPTS) return false;
+    record.count += 1;
+    return true;
+}
+
+function normalizeHistoryItem(item, userId) {
+    const showKey = String(item.showIdentifier || item.url || item.title || '').slice(0, 300);
+    if (!showKey) return null;
+    return {
+        userId,
+        showKey,
+        title: String(item.title || '').slice(0, 300),
+        sourceName: String(item.sourceName || '').slice(0, 100),
+        sourceCode: String(item.sourceCode || '').slice(0, 100),
+        vodId: String(item.vod_id || '').slice(0, 100),
+        url: String(item.url || '').slice(0, 2000),
+        episodeIndex: Number.isFinite(Number(item.episodeIndex)) ? Number(item.episodeIndex) : 0,
+        position: Number.isFinite(Number(item.playbackPosition)) ? Number(item.playbackPosition) : 0,
+        duration: Number.isFinite(Number(item.duration)) ? Number(item.duration) : 0,
+        episodes: JSON.stringify(Array.isArray(item.episodes) ? item.episodes.slice(0, 500) : []),
+        updatedAt: Number.isFinite(Number(item.timestamp)) ? Number(item.timestamp) : Date.now()
+    };
+}
+
+function rowToHistoryItem(row) {
+    let episodes = [];
+    try {
+        episodes = JSON.parse(row.episodes_json || '[]');
+    } catch {
+        episodes = [];
+    }
+    return {
+        showIdentifier: row.show_key,
+        title: row.title,
+        sourceName: row.source_name || '',
+        sourceCode: row.source_code || '',
+        vod_id: row.vod_id || '',
+        url: row.url || '',
+        episodeIndex: row.episode_index || 0,
+        playbackPosition: row.position || 0,
+        duration: row.duration || 0,
+        episodes,
+        timestamp: row.updated_at
+    };
+}
+
+async function handleRegister(request, env) {
+    if (!checkLoginRate(request)) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ ok: false, error: '请求格式错误' }, 400);
+    }
+    const username = String(body?.username || '').trim().toLowerCase();
+    const password = String(body?.password || '');
+    if (!/^[a-z0-9_]{3,32}$/.test(username)) {
+        return json({ ok: false, error: '用户名需为 3-32 位字母、数字或下划线' }, 400);
+    }
+    if (password.length < 6 || password.length > 72) {
+        return json({ ok: false, error: '密码长度需为 6-72 位' }, 400);
+    }
+
+    const existing = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+    if (existing) return json({ ok: false, error: '用户名已存在' }, 409);
+
+    const salt = randomHex(16);
+    const passwordHash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
+    const id = crypto.randomUUID();
+    try {
+        await env.DB.prepare(
+            'INSERT INTO users (id, username, salt, password_hash, iterations, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        ).bind(id, username, salt, passwordHash, PBKDF2_ITERATIONS, Date.now()).run();
+    } catch {
+        return json({ ok: false, error: '用户名已存在' }, 409);
+    }
+
+    const token = await createSession(id, env);
+    return json({ ok: true, user: { id, username } }, 200, { 'Set-Cookie': sessionCookie(token) });
+}
+
+async function handleLogin(request, env) {
+    if (!checkLoginRate(request)) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ ok: false, error: '请求格式错误' }, 400);
+    }
+    const username = String(body?.username || '').trim().toLowerCase();
+    const password = String(body?.password || '');
+    if (!username || !password) return json({ ok: false, error: '请输入用户名和密码' }, 400);
+
+    const user = await env.DB.prepare(
+        'SELECT id, username, salt, password_hash, iterations FROM users WHERE username = ?'
+    ).bind(username).first();
+    if (!user) return json({ ok: false, error: '用户名或密码错误' }, 401);
+
+    const hash = await hashPassword(password, user.salt, user.iterations || PBKDF2_ITERATIONS);
+    if (hash !== user.password_hash) return json({ ok: false, error: '用户名或密码错误' }, 401);
+
+    const token = await createSession(user.id, env);
+    return json({ ok: true, user: { id: user.id, username: user.username } }, 200, {
+        'Set-Cookie': sessionCookie(token)
+    });
+}
+
+async function handleHistoryGet(request, env, user) {
+    const result = await env.DB.prepare(
+        'SELECT * FROM watch_history WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?'
+    ).bind(user.id, MAX_HISTORY_ITEMS).all();
+    return json({ ok: true, items: (result.results || []).map(rowToHistoryItem) });
+}
+
+async function handleHistoryPut(request, env, user) {
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ ok: false, error: '请求格式错误' }, 400);
+    }
+    const items = Array.isArray(body?.items) ? body.items.slice(0, MAX_HISTORY_ITEMS) : [];
+    const rows = items.map(item => normalizeHistoryItem(item, user.id)).filter(Boolean);
+    if (rows.length === 0) return json({ ok: true, synced: 0 });
+
+    const statement = `
+        INSERT INTO watch_history
+            (user_id, show_key, title, source_name, source_code, vod_id, url, episode_index, position, duration, episodes_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, show_key) DO UPDATE SET
+            title = excluded.title,
+            source_name = excluded.source_name,
+            source_code = excluded.source_code,
+            vod_id = excluded.vod_id,
+            url = excluded.url,
+            episode_index = excluded.episode_index,
+            position = excluded.position,
+            duration = excluded.duration,
+            episodes_json = excluded.episodes_json,
+            updated_at = excluded.updated_at
+        WHERE excluded.updated_at >= watch_history.updated_at
+    `;
+
+    for (let i = 0; i < rows.length; i += 40) {
+        const chunk = rows.slice(i, i + 40);
+        await env.DB.batch(chunk.map(row => env.DB.prepare(statement).bind(
+            row.userId, row.showKey, row.title, row.sourceName, row.sourceCode,
+            row.vodId, row.url, row.episodeIndex, row.position, row.duration,
+            row.episodes, row.updatedAt
+        )));
+    }
+    return json({ ok: true, synced: rows.length });
+}
+
+export async function onRequest(context) {
+    const { request, env } = context;
+    if (!env.DB) return json({ ok: false, error: 'D1 未绑定' }, 500);
+
+    const route = (context.params.path || []).join('/');
+    const method = request.method;
+
+    if (route === 'auth/register' && method === 'POST') return handleRegister(request, env);
+    if (route === 'auth/login' && method === 'POST') return handleLogin(request, env);
+    if (route === 'auth/logout' && method === 'POST') {
+        return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0) });
+    }
+    if (route === 'auth/me' && method === 'GET') {
+        const { user } = await requireUser(request, env);
+        return json({ ok: true, user });
+    }
+
+    if (route === 'history' || route.startsWith('history/')) {
+        const { user } = await requireUser(request, env);
+        if (!user) return json({ ok: false, error: '请先登录' }, 401);
+
+        if (route === 'history' && method === 'GET') return handleHistoryGet(request, env, user);
+        if (route === 'history' && method === 'PUT') return handleHistoryPut(request, env, user);
+        if (route === 'history' && method === 'DELETE') {
+            await env.DB.prepare('DELETE FROM watch_history WHERE user_id = ?').bind(user.id).run();
+            return json({ ok: true });
+        }
+        if (route.startsWith('history/') && method === 'DELETE') {
+            const showKey = decodeURIComponent(route.slice('history/'.length));
+            await env.DB.prepare('DELETE FROM watch_history WHERE user_id = ? AND show_key = ?')
+                .bind(user.id, showKey).run();
+            return json({ ok: true });
+        }
+    }
+
+    return json({ ok: false, error: '未找到接口' }, 404);
+}

@@ -171,6 +171,29 @@
                 </div>
             </div>
 
+            <!-- 观看记录同步 -->
+            <div class="p-3 bg-[#151515] rounded-lg shadow-inner">
+                <label class="block text-sm font-medium text-gray-400 mb-3 border-b border-[#333] pb-1">观看记录同步</label>
+                <p id="accountStatus" class="text-xs text-gray-500 mb-2">未登录（记录仅保存在本机）</p>
+                <div id="accountLoggedOut" class="space-y-2">
+                    <input id="accountUsername" type="text" placeholder="用户名" autocomplete="username"
+                           class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
+                    <input id="accountPassword" type="password" placeholder="密码" autocomplete="current-password"
+                           class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
+                    <div class="flex space-x-2">
+                        <button onclick="Account.login()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">登录</button>
+                        <button onclick="Account.register()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">注册</button>
+                    </div>
+                </div>
+                <div id="accountLoggedIn" class="hidden space-y-2">
+                    <p class="text-xs text-gray-400">当前账号：<span id="accountName" class="text-white"></span></p>
+                    <div class="flex space-x-2">
+                        <button onclick="Account.syncNow()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">立即同步</button>
+                        <button onclick="Account.logout()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">退出</button>
+                    </div>
+                </div>
+            </div>
+
             <!-- 一般功能区域 -->
             <div class="p-3 bg-[#151515] rounded-lg shadow-inner">
                 <label class="block text-sm font-medium text-gray-400 mb-3 border-b border-[#333] pb-1">一般功能</label>
@@ -420,6 +443,7 @@
     <script defer src="js/proxy-auth.js"></script>
     <script defer src="js/customer_site.js"></script>
     <script defer src="js/ui.js"></script>
+    <script defer src="js/account.js"></script>
     <script defer src="js/api.js"></script>
     <script defer src="js/douban.js"></script>
     <script defer src="js/password.js"></script>
