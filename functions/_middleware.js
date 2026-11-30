@@ -1,7 +1,17 @@
 import { sha256 } from '../js/sha256.js';
 
+// Cloudflare Pages 会把仓库根目录的源码也当作静态资源，
+// 这里显式拦截源码/部署配置，避免 server.mjs、package.json 等被直接下载。
+const PRIVATE_PATHS = /^\/(?:server\.mjs|package(?:-lock)?\.json|Dockerfile|docker-compose\.yml|netlify\.toml|vercel\.json|render\.yaml|nodemon\.json|middleware\.js|CONTRIBUTING\.md|README\.md|LICENSE|_headers|_redirects|\.env(?:\.example)?|api|functions|netlify|\.github|\.git|css\/tailwind\.input\.css|js\/sha256\.js)(?:\/|$)/i;
+
 export async function onRequest(context) {
   const { request, env, next } = context;
+
+  const pathname = new URL(request.url).pathname;
+  if (PRIVATE_PATHS.test(pathname)) {
+    return new Response('Not Found', { status: 404 });
+  }
+
   const response = await next();
   const contentType = response.headers.get("content-type") || "";
   
