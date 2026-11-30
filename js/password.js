@@ -148,8 +148,9 @@ function showPasswordModal() {
     const passwordModal = document.getElementById('passwordModal');
     if (passwordModal) {
         // 防止出现豆瓣区域滚动条
-        document.getElementById('doubanArea').classList.add('hidden');
-        document.getElementById('passwordCancelBtn').classList.add('hidden');
+        // 播放页没有这几个元素，直接调用会抛 TypeError
+        document.getElementById('doubanArea')?.classList.add('hidden');
+        document.getElementById('passwordCancelBtn')?.classList.add('hidden');
 
         // 检查是否需要强制设置密码
         if (isPasswordRequired()) {
