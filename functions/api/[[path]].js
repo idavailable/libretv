@@ -182,6 +182,10 @@ async function handleRegister(request, env) {
     } catch {
         return json({ ok: false, error: '请求格式错误' }, 400);
     }
+    // 设置了 REGISTER_CODE 即开启邀请制；未设置时保持开放注册
+    if (env.REGISTER_CODE && String(body?.code || '') !== String(env.REGISTER_CODE)) {
+        return json({ ok: false, error: '邀请码错误' }, 403);
+    }
     const username = String(body?.username || '').trim().toLowerCase();
     const password = String(body?.password || '');
     if (!/^[a-z0-9_]{3,32}$/.test(username)) {
