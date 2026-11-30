@@ -1,3 +1,6 @@
+# Trae 生成的 html 分享包（构建产物，不入库）
+.trae-html-share-packages/
+
 # Logs
 *.log
 npm-debug.log*
