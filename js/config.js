@@ -185,7 +185,10 @@ const API_CONFIG = {
         // 只拼接参数部分，不再包含 /api.php/provide/vod/
         path: '?ac=videolist&wd=',
         pagePath: '?ac=videolist&wd={query}&pg={page}',
-        maxPages: 50, // 最大获取页数
+        // 最大获取页数（含第 1 页）。搜索时会并发拉取每个源的后续页，
+        // 之前设为 50 意味着单次搜索可能产生 4×49=196 个代理请求，
+        // 是页面「搜索卡顿、结果出现慢」的主要原因。3 页足够覆盖大多数热门结果。
+        maxPages: 3,
         headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
             'Accept': 'application/json'

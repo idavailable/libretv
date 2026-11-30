@@ -35,10 +35,15 @@ export default async (request, context) => {
     passwordHash = await sha256(password);
   }
   
-  const modifiedHtml = originalHtml.replace(
-    'window.__ENV__.PASSWORD = "{{PASSWORD}}";',
-    `window.__ENV__.PASSWORD = "${passwordHash}"; // SHA-256 hash`
-  );
+  const modifiedHtml = originalHtml
+    .replace('window.__ENV__.AUTH_MODE = "{{AUTH_MODE}}";', 'window.__ENV__.AUTH_MODE = "legacy";')
+    .replace('window.__ENV__.PASSWORD_PROTECTED = "{{PASSWORD_PROTECTED}}";',
+      `window.__ENV__.PASSWORD_PROTECTED = "${password ? 'true' : 'false'}";`)
+    .replace('window.__ENV__.AUTH_VERIFIED = "{{AUTH_VERIFIED}}";', 'window.__ENV__.AUTH_VERIFIED = "false";')
+    .replace(
+      'window.__ENV__.PASSWORD = "{{PASSWORD}}";',
+      `window.__ENV__.PASSWORD = "${passwordHash}"; // SHA-256 hash`
+    );
   
   // Create a new response with the modified HTML
   return new Response(modifiedHtml, {

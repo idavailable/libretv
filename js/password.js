@@ -4,11 +4,17 @@
  * 检查是否设置了密码保护
  * 通过读取页面上嵌入的环境变量来检查
  */
+function isCookieAuthMode() {
+    return !!(window.__ENV__ && window.__ENV__.AUTH_MODE === 'cookie');
+}
+
 function isPasswordProtected() {
-    // 只检查普通密码
+    // Node 部署：密码校验在服务端完成，页面不再暴露哈希
+    if (isCookieAuthMode()) {
+        return window.__ENV__.PASSWORD_PROTECTED === 'true';
+    }
+    // Serverless 部署：沿用注入的密码哈希判断是否受保护
     const pwd = window.__ENV__ && window.__ENV__.PASSWORD;
-    
-    // 检查普通密码是否有效
     return typeof pwd === 'string' && pwd.length === 64 && !/^0+$/.test(pwd);
 }
 
@@ -44,6 +50,26 @@ window.isPasswordRequired = isPasswordRequired;
  * 验证用户输入的密码是否正确（异步，使用SHA-256哈希）
  */
 async function verifyPassword(password) {
+    // Node 部署：把密码交给服务端校验，成功后由服务端下发 HttpOnly 会话 Cookie
+    if (isCookieAuthMode()) {
+        try {
+            const response = await fetch('/api/auth', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                body: JSON.stringify({ password })
+            });
+            if (!response.ok) return false;
+            const data = await response.json().catch(() => ({}));
+            if (!data.ok) return false;
+            window.__AUTH_VERIFIED__ = true;
+            return true;
+        } catch (error) {
+            console.error('验证密码时出错:', error);
+            return false;
+        }
+    }
+
     try {
         const correctHash = window.__ENV__?.PASSWORD;
         if (!correctHash) return false;
@@ -69,6 +95,14 @@ async function verifyPassword(password) {
 function isPasswordVerified() {
     try {
         if (!isPasswordProtected()) return true;
+
+        // Node 部署：由服务端 Cookie 决定（首屏已由 HTML 注入初始值）
+        if (isCookieAuthMode()) {
+            if (typeof window.__AUTH_VERIFIED__ !== 'boolean') {
+                window.__AUTH_VERIFIED__ = window.__ENV__?.AUTH_VERIFIED === 'true';
+            }
+            return window.__AUTH_VERIFIED__;
+        }
 
         const stored = localStorage.getItem(PASSWORD_CONFIG.localStorageKey);
         if (!stored) return false;

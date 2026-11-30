@@ -31,11 +31,16 @@ export default async function middleware(request) {
     passwordHash = await sha256(password);
   }
   
-  // 替换密码占位符
-  let modifiedHtml = originalHtml.replace(
-    'window.__ENV__.PASSWORD = "{{PASSWORD}}";',
-    `window.__ENV__.PASSWORD = "${passwordHash}"; // SHA-256 hash`
-  );
+  // 替换密码占位符（Vercel 仍使用 legacy 模式：注入哈希供前端本地校验）
+  const modifiedHtml = originalHtml
+    .replace('window.__ENV__.AUTH_MODE = "{{AUTH_MODE}}";', 'window.__ENV__.AUTH_MODE = "legacy";')
+    .replace('window.__ENV__.PASSWORD_PROTECTED = "{{PASSWORD_PROTECTED}}";',
+      `window.__ENV__.PASSWORD_PROTECTED = "${password ? 'true' : 'false'}";`)
+    .replace('window.__ENV__.AUTH_VERIFIED = "{{AUTH_VERIFIED}}";', 'window.__ENV__.AUTH_VERIFIED = "false";')
+    .replace(
+      'window.__ENV__.PASSWORD = "{{PASSWORD}}";',
+      `window.__ENV__.PASSWORD = "${passwordHash}"; // SHA-256 hash`
+    );
 
   // 修复Response构造
   return new Response(modifiedHtml, {

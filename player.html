@@ -11,7 +11,7 @@
     <link rel="apple-touch-icon" href="image/logo-black.png">
     <link rel="manifest" href="manifest.json">
 
-    <script src="libs/tailwindcss.min.js"></script>
+    <link rel="stylesheet" href="css/tailwind.generated.css">
     <script src="js/version-check.js"></script>
     <link rel="stylesheet" href="css/styles.css">
     <link rel="stylesheet" href="css/player.css">
@@ -223,24 +223,29 @@
         window._jsSha256 = window.sha256;
     </script>
     
-    <script src="libs/hls.min.js" crossorigin="anonymous"></script>
-    <script src="libs/artplayer.min.js" crossorigin="anonymous"></script>
+    <!-- defer 并行下载，执行顺序保持不变（hls → artplayer → 业务脚本） -->
+    <script defer src="libs/hls.min.js" crossorigin="anonymous"></script>
+    <script defer src="libs/artplayer.min.js" crossorigin="anonymous"></script>
 
-    <script src="js/config.js"></script>
-    <script src="js/proxy-auth.js"></script>
-    <script src="js/customer_site.js"></script>
-    <script src="js/password.js"></script>
-    <script src="js/ui.js"></script>
-    <script src="js/api.js"></script>
-    <script src="js/search.js"></script>
-    <script src="js/player.js"></script>
+    <script defer src="js/config.js"></script>
+    <script defer src="js/proxy-auth.js"></script>
+    <script defer src="js/customer_site.js"></script>
+    <script defer src="js/password.js"></script>
+    <script defer src="js/ui.js"></script>
+    <script defer src="js/api.js"></script>
+    <script defer src="js/search.js"></script>
+    <script defer src="js/player.js"></script>
 
     <script>
         // 创建全局环境变量对象
         window.__ENV__ = window.__ENV__ || {};
-        
-        // 注入服务器端环境变量 (将由服务器端替换)
-        // PASSWORD 变量将在这里被服务器端注入
+
+        // 鉴权模式：cookie = Node 服务端会话校验；legacy = Serverless 注入哈希
+        window.__ENV__.AUTH_MODE = "{{AUTH_MODE}}";
+        window.__ENV__.PASSWORD_PROTECTED = "{{PASSWORD_PROTECTED}}";
+        window.__ENV__.AUTH_VERIFIED = "{{AUTH_VERIFIED}}";
+
+        // 仅 legacy 模式会注入密码哈希（Node 模式注入空字符串）
         window.__ENV__.PASSWORD = "{{PASSWORD}}";
 
         // 修复 home 跳转

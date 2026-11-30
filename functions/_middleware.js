@@ -14,8 +14,13 @@ export async function onRequest(context) {
     if (password) {
       passwordHash = await sha256(password);
     }
-    html = html.replace('window.__ENV__.PASSWORD = "{{PASSWORD}}";', 
-      `window.__ENV__.PASSWORD = "${passwordHash}";`);
+    html = html
+      .replace('window.__ENV__.AUTH_MODE = "{{AUTH_MODE}}";', 'window.__ENV__.AUTH_MODE = "legacy";')
+      .replace('window.__ENV__.PASSWORD_PROTECTED = "{{PASSWORD_PROTECTED}}";',
+        `window.__ENV__.PASSWORD_PROTECTED = "${password ? 'true' : 'false'}";`)
+      .replace('window.__ENV__.AUTH_VERIFIED = "{{AUTH_VERIFIED}}";', 'window.__ENV__.AUTH_VERIFIED = "false";')
+      .replace('window.__ENV__.PASSWORD = "{{PASSWORD}}";',
+        `window.__ENV__.PASSWORD = "${passwordHash}";`);
     
     return new Response(html, {
       headers: response.headers,

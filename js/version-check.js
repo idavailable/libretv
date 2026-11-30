@@ -37,33 +37,43 @@ async function checkForUpdates() {
         // 获取最新版本（可选）：远程请求失败时不报错，
         // 优雅降级为仅显示本地版本——这是自部署分叉，上游更新通知意义不大，
         // 而国内网络访问 raw.githubusercontent.com / ghfast.top 大概率超时。
+        //
+        // 限频：每 24 小时最多检查一次。之前每次页面加载都会发起两个跨域请求，
+        // 国内环境下每次都要等 2.5s 超时，纯属浪费。
         let latestVersion = null;
         const VERSION_URL = {
             PROXY: 'https://ghfast.top/raw.githubusercontent.com/idavailable/libretv/main/VERSION.txt',
             DIRECT: 'https://raw.githubusercontent.com/idavailable/libretv/main/VERSION.txt'
         };
         const FETCH_TIMEOUT = 2500;
-        
-        try {
-            // 尝试使用代理URL获取最新版本
-            const proxyPromise = fetchVersion(VERSION_URL.PROXY, '代理请求失败');
-            const timeoutPromise = new Promise((_, reject) => 
-                setTimeout(() => reject(new Error('代理请求超时')), FETCH_TIMEOUT)
-            );
-            
-            latestVersion = await Promise.race([proxyPromise, timeoutPromise]);
-            console.log('通过代理服务器获取版本成功');
-        } catch (error) {
-            console.log('代理请求失败，尝试直接请求:', error.message);
+        const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+        const lastCheckedAt = parseInt(localStorage.getItem('versionCheckedAt') || '0', 10);
+        const shouldCheckRemote = Date.now() - lastCheckedAt > CHECK_INTERVAL;
+
+        if (shouldCheckRemote) {
             try {
-                // 代理失败后尝试直接获取
-                latestVersion = await fetchVersion(VERSION_URL.DIRECT, '获取最新版本失败');
-                console.log('直接请求获取版本成功');
-            } catch (directError) {
-                // 关键改动：不再 throw，静默降级为仅本地版本
-                console.warn('远程版本获取失败，仅显示本地版本:', directError.message);
-                latestVersion = null;
+                // 尝试使用代理URL获取最新版本
+                const proxyPromise = fetchVersion(VERSION_URL.PROXY, '代理请求失败');
+                const timeoutPromise = new Promise((_, reject) => 
+                    setTimeout(() => reject(new Error('代理请求超时')), FETCH_TIMEOUT)
+                );
+                
+                latestVersion = await Promise.race([proxyPromise, timeoutPromise]);
+                console.log('通过代理服务器获取版本成功');
+            } catch (error) {
+                console.log('代理请求失败，尝试直接请求:', error.message);
+                try {
+                    // 代理失败后尝试直接获取
+                    latestVersion = await fetchVersion(VERSION_URL.DIRECT, '获取最新版本失败');
+                    console.log('直接请求获取版本成功');
+                } catch (directError) {
+                    // 关键改动：不再 throw，静默降级为仅本地版本
+                    console.warn('远程版本获取失败，仅显示本地版本:', directError.message);
+                    latestVersion = null;
+                }
             }
+            // 无论成功失败都记录检查时间，避免失败时每次刷新都重试
+            localStorage.setItem('versionCheckedAt', String(Date.now()));
         }
         
         console.log('当前版本:', currentVersion);

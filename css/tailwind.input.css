@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+/* 扫描页面与脚本中实际使用的 class（含动态拼接出来的静态字符串） */
+@source "../index.html";
+@source "../player.html";
+@source "../about.html";
+@source "../watch.html";
+@source "../js";

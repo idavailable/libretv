@@ -9,7 +9,16 @@ let cachedPasswordHash = null;
 /**
  * 获取当前会话的密码哈希
  */
+function isCookieAuthMode() {
+    return !!(window.__ENV__ && window.__ENV__.AUTH_MODE === 'cookie') ||
+        window.__AUTH_MODE__ === 'cookie';
+}
+
 async function getPasswordHash() {
+    // cookie 模式下鉴权由 HttpOnly 会话 Cookie 完成，前端不再接触密码哈希
+    if (isCookieAuthMode()) {
+        return null;
+    }
     if (cachedPasswordHash) {
         return cachedPasswordHash;
     }
@@ -21,13 +30,20 @@ async function getPasswordHash() {
         return storedHash;
     }
     
-    // 2. 尝试从密码验证状态获取（password.js 验证后存储的哈希）
+    // 2. 尝试从密码验证状态获取（password.js 验证后存储的是 JSON：
+    //    { verified, timestamp, passwordHash }，不是布尔字符串）
     const passwordVerified = localStorage.getItem('passwordVerified');
-    const storedPasswordHash = localStorage.getItem('passwordHash');
-    if (passwordVerified === 'true' && storedPasswordHash) {
-        localStorage.setItem('proxyAuthHash', storedPasswordHash);
-        cachedPasswordHash = storedPasswordHash;
-        return storedPasswordHash;
+    if (passwordVerified) {
+        try {
+            const { verified, passwordHash: storedPasswordHash } = JSON.parse(passwordVerified) || {};
+            if (verified && typeof storedPasswordHash === 'string' && storedPasswordHash) {
+                localStorage.setItem('proxyAuthHash', storedPasswordHash);
+                cachedPasswordHash = storedPasswordHash;
+                return storedPasswordHash;
+            }
+        } catch (e) {
+            console.warn('解析密码验证状态失败:', e);
+        }
     }
     
     // 3. 尝试从用户输入的密码生成哈希
@@ -59,6 +75,10 @@ async function getPasswordHash() {
  */
 async function addAuthToProxyUrl(url) {
     try {
+        // cookie 模式下由浏览器自动携带会话 Cookie，无需拼接鉴权参数
+        if (isCookieAuthMode()) {
+            return url;
+        }
         const hash = await getPasswordHash();
         if (!hash) {
             console.warn('无法获取密码哈希，代理请求可能失败');
@@ -112,8 +132,10 @@ function clearAuthCache() {
 }
 
 // 监听密码变化，清除缓存
+// 注意：config.js 里是 const PASSWORD_CONFIG，并未挂到 window 上，
+// 之前用 window.PASSWORD_CONFIG 判断永远为假，导致换密码后旧哈希仍被复用。
 window.addEventListener('storage', (e) => {
-    if (e.key === 'userPassword' || (window.PASSWORD_CONFIG && e.key === window.PASSWORD_CONFIG.localStorageKey)) {
+    if (e.key === 'userPassword' || e.key === 'passwordVerified' || e.key === 'proxyAuthHash') {
         clearAuthCache();
     }
 });
@@ -123,5 +145,6 @@ window.ProxyAuth = {
     addAuthToProxyUrl,
     validateProxyAuth,
     clearAuthCache,
-    getPasswordHash
+    getPasswordHash,
+    isCookieAuthMode
 };

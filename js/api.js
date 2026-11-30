@@ -616,12 +616,29 @@ async function handleMultipleCustomSearch(searchQuery, customApiUrls) {
     const originalFetch = window.fetch;
     
     window.fetch = async function(input, init) {
-        const requestUrl = typeof input === 'string' ? new URL(input, window.location.origin) : input.url;
-        
+        // input 可能是字符串或 Request 对象；统一解析成 URL 对象再取 pathname，
+        // 之前对 Request 分支只取了 input.url 字符串，访问 .pathname 会抛 TypeError。
+        const rawUrl = typeof input === 'string' ? input : input.url;
+        const requestUrl = new URL(rawUrl, window.location.origin);
+
+        // /api/auth 需要真正打到后端（服务端会话登录），不能被前端拦截
+        if (requestUrl.pathname.startsWith('/api/auth')) {
+            return originalFetch.apply(this, arguments);
+        }
+
         if (requestUrl.pathname.startsWith('/api/')) {
             if (window.isPasswordProtected && window.isPasswordVerified) {
                 if (window.isPasswordProtected() && !window.isPasswordVerified()) {
-                    return;
+                    // 之前直接 return undefined，调用方随后 .json() 会崩溃
+                    return new Response(JSON.stringify({
+                        code: 401,
+                        msg: '需要密码验证',
+                        list: [],
+                        episodes: [],
+                    }), {
+                        status: 401,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
                 }
             }
             try {
