@@ -621,8 +621,10 @@ async function handleMultipleCustomSearch(searchQuery, customApiUrls) {
         const rawUrl = typeof input === 'string' ? input : input.url;
         const requestUrl = new URL(rawUrl, window.location.origin);
 
-        // /api/auth 与 /api/history 需要真正打到后端，不能被前端拦截
-        if (requestUrl.pathname.startsWith('/api/auth') || requestUrl.pathname.startsWith('/api/history')) {
+        // 这些是真实后端接口，不能被前端搜索拦截器处理
+        if (requestUrl.pathname.startsWith('/api/auth') ||
+            requestUrl.pathname.startsWith('/api/site-auth') ||
+            requestUrl.pathname.startsWith('/api/history')) {
             return originalFetch.apply(this, arguments);
         }
 
