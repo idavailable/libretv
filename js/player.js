@@ -1814,7 +1814,10 @@ function setupAnonymousPreviewLimit() {
         accumulated = 0;
     }
 
-    const isLoggedIn = () => !!(window.Account && window.Account.user);
+    // 本地 Node 部署没有账号系统，整个站点不存在“登录后解除限制”的路径，
+    // 因此不做 30 秒限制，避免永久只能试看。
+    const isLoggedIn = () =>
+        window.__ACCOUNT_SUPPORTED__ === false || !!(window.Account && window.Account.user);
 
     const showGate = () => {
         if (document.getElementById('anonPreviewGate')) return;

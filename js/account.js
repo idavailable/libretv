@@ -209,6 +209,7 @@
 
     // 本地 Node 部署没有账号接口：隐藏整个账号区，避免用户看到必然失败的登录框
     function hideAccountSection() {
+        window.__ACCOUNT_SUPPORTED__ = false;
         const section = document.getElementById('accountSection');
         if (section) section.style.display = 'none';
     }
@@ -221,6 +222,7 @@
                 hideAccountSection();
                 return;
             }
+            window.__ACCOUNT_SUPPORTED__ = true;
             if (!response.ok) {
                 state.user = null;
                 updateUI();

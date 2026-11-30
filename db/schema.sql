@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS app_logs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   level      TEXT,
   message    TEXT,
+  stack      TEXT,
   page       TEXT,
   ua         TEXT,
   ip         TEXT,

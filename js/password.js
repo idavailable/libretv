@@ -19,12 +19,12 @@ function isPasswordProtected() {
 }
 
 /**
- * 检查是否强制要求设置密码
- * 如果没有设置有效的 PASSWORD，则认为需要强制设置密码
- * 为了安全考虑，所有部署都必须设置密码
+ * 是否强制要求设置访问密码。
+ * 站点已改为注册制：不再强制配置 PASSWORD，未设置时视为公开站点，
+ * 未登录用户的观看限制由播放器的 30 秒试看逻辑负责。
  */
 function isPasswordRequired() {
-    return !isPasswordProtected();
+    return false;
 }
 
 /**

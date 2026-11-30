@@ -172,6 +172,9 @@ function rowToHistoryItem(row) {
 }
 
 async function handleRegister(request, env) {
+    if (!env.AUTH_SECRET && !env.PASSWORD) {
+        return json({ ok: false, error: '服务端未配置 AUTH_SECRET' }, 500);
+    }
     if (!(await checkLoginRate(request, env))) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
     let body;
     try {
@@ -212,6 +215,9 @@ async function handleRegister(request, env) {
 }
 
 async function handleLogin(request, env) {
+    if (!env.AUTH_SECRET && !env.PASSWORD) {
+        return json({ ok: false, error: '服务端未配置 AUTH_SECRET' }, 500);
+    }
     if (!(await checkLoginRate(request, env))) return json({ ok: false, error: '尝试次数过多，请稍后再试' }, 429);
     let body;
     try {
@@ -342,10 +348,11 @@ async function handleLogPost(request, env) {
     if (!message) return json({ ok: true });
 
     await env.DB.prepare(
-        'INSERT INTO app_logs (level, message, page, ua, ip, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        'INSERT INTO app_logs (level, message, stack, page, ua, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).bind(
         String(body?.level || 'error').slice(0, 20),
         message,
+        String(body?.stack || '').slice(0, 1500),
         String(body?.page || '').slice(0, 300),
         String(request.headers.get('user-agent') || '').slice(0, 300),
         ip,
@@ -357,7 +364,7 @@ async function handleLogPost(request, env) {
 
 async function handleLogGet(env) {
     const result = await env.DB.prepare(
-        'SELECT id, level, message, page, ua, ip, created_at FROM app_logs ORDER BY id DESC LIMIT 200'
+        'SELECT id, level, message, stack, page, ua, ip, created_at FROM app_logs ORDER BY id DESC LIMIT 200'
     ).all();
     return json({ ok: true, items: result.results || [] });
 }
