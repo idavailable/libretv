@@ -200,6 +200,19 @@
                     <button onclick="Account.regenerateRecovery()" class="w-full text-xs text-gray-400 hover:text-white py-1">生成新恢复码</button>
                     <a href="/logs.html" class="block text-center text-xs text-gray-400 hover:text-white py-1">查看运行日志</a>
                 </div>
+                <div id="accountActionPanel" class="hidden space-y-2 border-t border-[#333] pt-2 mt-2">
+                    <p id="accountActionTitle" class="text-xs text-gray-300"></p>
+                    <input id="accountActionA" type="text" autocomplete="off"
+                           class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
+                    <input id="accountActionB" type="text" autocomplete="off"
+                           class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
+                    <input id="accountActionC" type="text" autocomplete="off"
+                           class="w-full bg-[#222] border border-[#333] text-white px-2 py-1 rounded text-xs">
+                    <div class="flex space-x-2">
+                        <button onclick="Account.submitAction()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">确定</button>
+                        <button onclick="Account.cancelAction()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">取消</button>
+                    </div>
+                </div>
             </div>
 
             <!-- 一般功能区域 -->

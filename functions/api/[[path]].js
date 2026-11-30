@@ -79,6 +79,8 @@ async function sha256Hex(value) {
 
 async function verifyTurnstile(request, env, token) {
     if (!env.TURNSTILE_SECRET_KEY) return true; // 未配置则跳过，兼容自托管
+    // Preview 域名不在 Turnstile 白名单，预览环境跳过校验
+    if (/^[a-z0-9-]+\.libretv\.pages\.dev$/i.test(new URL(request.url).hostname)) return true;
     if (!token) return false;
     try {
         const body = new URLSearchParams({

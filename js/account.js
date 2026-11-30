@@ -175,7 +175,9 @@
     function renderTurnstile() {
         const siteKey = (window.__ENV__ && window.__ENV__.TURNSTILE_SITE_KEY) || '';
         const container = document.getElementById('turnstileWidget');
-        if (!siteKey || !container) return;
+        // Pages 预览域名不在 Turnstile 白名单里，跳过渲染（服务端同样跳过校验）
+        const isPreviewHost = /^[a-z0-9-]+\.libretv\.pages\.dev$/i.test(location.hostname);
+        if (!siteKey || !container || isPreviewHost) return;
         container.classList.remove('hidden');
 
         const render = () => {
@@ -332,82 +334,113 @@
         }
     }
 
-    async function changePassword() {
-        if (!state.user) return;
-        const currentPassword = window.prompt('请输入当前密码');
-        if (!currentPassword) return;
-        const newPassword = window.prompt('请输入新密码（6-72 位）');
-        if (!newPassword) return;
-        try {
-            const response = await api('/api/auth/password', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ currentPassword, newPassword })
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok || !data.ok) {
-                showMessage(data.error || '修改密码失败', 'error');
-                return;
-            }
-            showMessage('密码已修改', 'success');
-        } catch {
-            showMessage('网络错误，请稍后重试', 'error');
+    // 账号操作面板：替代 prompt()，移动端可用
+    let actionMode = null;
+
+    const ACTIONS = {
+        password: {
+            title: '修改密码',
+            placeholders: ['当前密码', '新密码（6-72 位）', ''],
+            types: ['password', 'password', 'text']
+        },
+        reset: {
+            title: '用恢复码重置密码',
+            placeholders: ['用户名', '恢复码（XXXX-XXXX-XXXX）', '新密码（6-72 位）'],
+            types: ['text', 'text', 'password']
+        },
+        recovery: {
+            title: '生成新恢复码',
+            placeholders: ['当前密码', '', ''],
+            types: ['password', 'text', 'text']
         }
+    };
+
+    function actionFields() {
+        return ['A', 'B', 'C'].map(suffix => document.getElementById('accountAction' + suffix));
+    }
+
+    function openAction(mode) {
+        const config = ACTIONS[mode];
+        if (!config) return;
+        actionMode = mode;
+        document.getElementById('accountActionTitle').textContent = config.title;
+        actionFields().forEach((input, index) => {
+            const placeholder = config.placeholders[index];
+            input.value = '';
+            input.type = config.types[index];
+            input.placeholder = placeholder;
+            input.classList.toggle('hidden', !placeholder);
+        });
+        document.getElementById('accountActionPanel').classList.remove('hidden');
+        actionFields()[0].focus();
+    }
+
+    function cancelAction() {
+        actionMode = null;
+        document.getElementById('accountActionPanel').classList.add('hidden');
+        actionFields().forEach(input => { input.value = ''; });
     }
 
     function showRecoveryCode(code) {
         window.alert('请立即保存恢复码，忘记密码时唯一凭据（只显示这一次）：\n\n' + code);
     }
 
-    async function resetPassword() {
-        const username = window.prompt('请输入用户名');
-        if (!username) return;
-        const recoveryCode = window.prompt('请输入恢复码（格式 XXXX-XXXX-XXXX）');
-        if (!recoveryCode) return;
-        const newPassword = window.prompt('请输入新密码（6-72 位）');
-        if (!newPassword) return;
-
+    async function submitAction() {
+        if (!actionMode) return;
+        const [a, b, c] = actionFields().map(input => input.value.trim());
         try {
-            const response = await api('/api/auth/reset', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, recoveryCode, newPassword })
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok || !data.ok) {
-                showMessage(data.error || '重置失败', 'error');
+            if (actionMode === 'password') {
+                if (!a || !b) return showMessage('请填写当前密码和新密码', 'warning');
+                const response = await api('/api/auth/password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ currentPassword: a, newPassword: b })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.ok) return showMessage(data.error || '修改密码失败', 'error');
+                cancelAction();
+                showMessage('密码已修改，其他设备需重新登录', 'success');
                 return;
             }
-            state.user = data.user;
-            loadPushState();
-            updateUI();
-            showMessage('密码已重置并自动登录', 'success');
-            if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
+
+            if (actionMode === 'reset') {
+                if (!a || !b || !c) return showMessage('请填写用户名、恢复码和新密码', 'warning');
+                const response = await api('/api/auth/reset', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: a, recoveryCode: b, newPassword: c })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.ok) return showMessage(data.error || '重置失败', 'error');
+                state.user = data.user;
+                loadPushState();
+                updateUI();
+                cancelAction();
+                showMessage('密码已重置并自动登录', 'success');
+                if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
+                return;
+            }
+
+            if (actionMode === 'recovery') {
+                if (!a) return showMessage('请输入当前密码', 'warning');
+                const response = await api('/api/auth/recovery', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ currentPassword: a })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.ok) return showMessage(data.error || '生成失败', 'error');
+                cancelAction();
+                showRecoveryCode(data.recoveryCode);
+            }
         } catch {
             showMessage('网络错误，请稍后重试', 'error');
         }
     }
 
-    async function regenerateRecovery() {
-        if (!state.user) return;
-        const currentPassword = window.prompt('请输入当前密码以生成新的恢复码');
-        if (!currentPassword) return;
-        try {
-            const response = await api('/api/auth/recovery', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ currentPassword })
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok || !data.ok) {
-                showMessage(data.error || '生成失败', 'error');
-                return;
-            }
-            showRecoveryCode(data.recoveryCode);
-        } catch {
-            showMessage('网络错误，请稍后重试', 'error');
-        }
-    }
+    const changePassword = () => openAction('password');
+    const resetPassword = () => openAction('reset');
+    const regenerateRecovery = () => openAction('recovery');
 
     async function deleteAccount() {
         if (!state.user) return;
@@ -441,6 +474,8 @@
         deleteAccount,
         resetPassword,
         regenerateRecovery,
+        submitAction,
+        cancelAction,
         get user() { return state.user; }
     };
 
