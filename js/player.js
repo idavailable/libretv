@@ -225,7 +225,11 @@ function initializePageContent() {
     if (videoUrl) {
         (async () => {
             if (window.Account && window.Account.ready) {
-                try { await window.Account.ready; } catch { /* 忽略 */ }
+                // 账号状态接口异常时也不能卡住播放器，最多等 4 秒
+                await Promise.race([
+                    window.Account.ready.catch(() => {}),
+                    new Promise(resolve => setTimeout(resolve, 4000))
+                ]);
             }
             if (window.Account && window.Account.available && !window.Account.user) {
                 showLoginRequired();
