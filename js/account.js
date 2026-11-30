@@ -196,17 +196,74 @@
         showMessage('观看记录已同步', 'success');
     }
 
+    // 本地 Node 部署没有账号接口：隐藏整个账号区，避免用户看到必然失败的登录框
+    function hideAccountSection() {
+        const section = document.getElementById('accountSection');
+        if (section) section.style.display = 'none';
+    }
+
     async function loadMe() {
         try {
             const response = await api('/api/auth/me');
-            if (!response.ok) return;
+            const contentType = response.headers.get('content-type') || '';
+            if (!contentType.includes('application/json')) {
+                hideAccountSection();
+                return;
+            }
+            if (!response.ok) {
+                state.user = null;
+                updateUI();
+                return;
+            }
             const data = await response.json();
             state.user = data.user || null;
         } catch {
+            // 网络失败时保持未登录状态，不隐藏入口
             state.user = null;
         }
         updateUI();
         if (state.user) syncFromServer();
+    }
+
+    async function changePassword() {
+        if (!state.user) return;
+        const currentPassword = window.prompt('请输入当前密码');
+        if (!currentPassword) return;
+        const newPassword = window.prompt('请输入新密码（6-72 位）');
+        if (!newPassword) return;
+        try {
+            const response = await api('/api/auth/password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ currentPassword, newPassword })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+                showMessage(data.error || '修改密码失败', 'error');
+                return;
+            }
+            showMessage('密码已修改', 'success');
+        } catch {
+            showMessage('网络错误，请稍后重试', 'error');
+        }
+    }
+
+    async function deleteAccount() {
+        if (!state.user) return;
+        if (!window.confirm('确定注销账号？云端观看记录会被永久删除，本机记录保留。')) return;
+        try {
+            const response = await api('/api/auth/account', { method: 'DELETE' });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+                showMessage(data.error || '注销失败', 'error');
+                return;
+            }
+            state.user = null;
+            updateUI();
+            showMessage('账号已注销', 'success');
+        } catch {
+            showMessage('网络错误，请稍后重试', 'error');
+        }
     }
 
     window.Account = {
@@ -219,6 +276,8 @@
         pushHistory,
         deleteRemote,
         clearRemote,
+        changePassword,
+        deleteAccount,
         get user() { return state.user; }
     };
 

@@ -1,5 +1,7 @@
 // functions/proxy/[[path]].js
 
+import { verifySiteSession } from '../_shared/session.js';
+
 // --- 配置 (现在从 Cloudflare 环境变量读取) ---
 // 在 Cloudflare Pages 设置 -> 函数 -> 环境变量绑定 中设置以下变量:
 // CACHE_TTL (例如 86400)
@@ -72,60 +74,30 @@ export async function onRequest(context) {
 
     // --- 辅助函数 ---
 
-    // 验证代理请求的鉴权
+    // 验证代理请求的鉴权：优先服务端会话 Cookie；
+    // 仅在显式设置 ALLOW_QUERY_AUTH=true 时兼容旧的 ?auth=<sha256> 方案。
     async function validateAuth(request, env) {
-        const url = new URL(request.url);
-        const authHash = url.searchParams.get('auth');
-        const timestamp = url.searchParams.get('t');
-        
-        // 获取服务器端密码
-        const serverPassword = env.PASSWORD;
-        if (!serverPassword) {
+        if (!env.PASSWORD) {
             console.error('服务器未设置 PASSWORD 环境变量，代理访问被拒绝');
             return false;
         }
-        
-        // 使用 SHA-256 哈希算法（与其他平台保持一致）
-        // 在 Cloudflare Workers 中使用 crypto.subtle
-        try {
-            const encoder = new TextEncoder();
-            const data = encoder.encode(serverPassword);
-            const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-            const hashArray = Array.from(new Uint8Array(hashBuffer));
-            const serverPasswordHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-            
-            if (!authHash || authHash !== serverPasswordHash) {
-                console.warn('代理请求鉴权失败：密码哈希不匹配');
-                return false;
-            }
-        } catch (error) {
-            console.error('计算密码哈希失败:', error);
-            return false;
-        }
-        
-        // 验证时间戳（10分钟有效期）
-        if (timestamp) {
-            const now = Date.now();
-            const maxAge = 10 * 60 * 1000; // 10分钟
-            if (now - parseInt(timestamp) > maxAge) {
-                console.warn('代理请求鉴权失败：时间戳过期');
-                return false;
-            }
-        }
-        
-        return true;
-    }
+        if (await verifySiteSession(request, env)) return true;
 
-    // 验证鉴权（主函数调用）
-    if (!validateAuth(request, env)) {
-        return new Response('Unauthorized', { 
-            status: 401,
-            headers: {
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
-                'Access-Control-Allow-Headers': '*'
+        if (env.ALLOW_QUERY_AUTH === 'true') {
+            const url = new URL(request.url);
+            const authHash = url.searchParams.get('auth');
+            const timestamp = url.searchParams.get('t');
+            const encoder = new TextEncoder();
+            const hashBuffer = await crypto.subtle.digest('SHA-256', encoder.encode(env.PASSWORD));
+            const serverPasswordHash = Array.from(new Uint8Array(hashBuffer))
+                .map(b => b.toString(16).padStart(2, '0')).join('');
+            if (authHash === serverPasswordHash) {
+                if (!timestamp || Date.now() - parseInt(timestamp, 10) <= 10 * 60 * 1000) return true;
             }
-        });
+        }
+
+        console.warn('代理请求鉴权失败：未携带有效会话');
+        return false;
     }
 
     // 输出调试日志 (需要设置 DEBUG: true 环境变量)
@@ -246,6 +218,58 @@ export async function onRequest(context) {
         return `/proxy/${encodeURIComponent(targetUrl)}`;
     }
 
+    // 目标地址校验：只允许公网 http/https，阻止内网/本机/元数据地址
+    function isBlockedTarget(rawUrl) {
+        let parsed;
+        try {
+            parsed = new URL(rawUrl);
+        } catch {
+            return true;
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+
+        const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        if (!host) return true;
+        if (['localhost', 'localhost.localdomain', 'ip6-localhost', 'metadata', 'metadata.google.internal'].includes(host)) return true;
+        if (host.endsWith('.local') || host.endsWith('.internal')) return true;
+
+        if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+            const [a, b] = host.split('.').map(Number);
+            if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+            if (a === 169 && b === 254) return true;
+            if (a === 172 && b >= 16 && b <= 31) return true;
+            if (a === 192 && b === 168) return true;
+            if (a === 100 && b >= 64 && b <= 127) return true;
+            if (a === 198 && (b === 18 || b === 19)) return true;
+        }
+        if (host === '::1' || host === '::') return true;
+        if (host.startsWith('fe80') || host.startsWith('fc') || host.startsWith('fd')) return true;
+        return false;
+    }
+
+    // 手动跟随重定向，每一跳都重新校验目标，避免 302 跳到内网
+    async function safeFetch(targetUrl, headers) {
+        let currentUrl = targetUrl;
+        for (let hop = 0; hop <= 5; hop++) {
+            if (isBlockedTarget(currentUrl)) {
+                const error = new Error('目标地址不被允许');
+                error.status = 400;
+                throw error;
+            }
+            const response = await fetch(currentUrl, { headers, redirect: 'manual' });
+            if ([301, 302, 303, 307, 308].includes(response.status)) {
+                const location = response.headers.get('location');
+                if (!location) return response;
+                currentUrl = new URL(location, currentUrl).toString();
+                continue;
+            }
+            return response;
+        }
+        const error = new Error('重定向次数过多');
+        error.status = 400;
+        throw error;
+    }
+
     // 获取远程内容及其类型
     async function fetchContentWithType(targetUrl) {
         const headers = new Headers({
@@ -261,8 +285,7 @@ export async function onRequest(context) {
         try {
             // 直接请求目标 URL
             logDebug(`开始直接请求: ${targetUrl}`);
-            // Cloudflare Functions 的 fetch 默认支持重定向
-            const response = await fetch(targetUrl, { headers, redirect: 'follow' });
+            const response = await safeFetch(targetUrl, headers);
 
             if (!response.ok) {
                  const errorBody = await response.text().catch(() => '');

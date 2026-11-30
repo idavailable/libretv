@@ -239,6 +239,46 @@ async function handleLogin(request, env) {
     });
 }
 
+async function handleChangePassword(request, env, user) {
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ ok: false, error: '请求格式错误' }, 400);
+    }
+    const currentPassword = String(body?.currentPassword || '');
+    const newPassword = String(body?.newPassword || '');
+    if (newPassword.length < 6 || newPassword.length > 72) {
+        return json({ ok: false, error: '新密码长度需为 6-72 位' }, 400);
+    }
+
+    const row = await env.DB.prepare(
+        'SELECT salt, password_hash, iterations FROM users WHERE id = ?'
+    ).bind(user.id).first();
+    if (!row) return json({ ok: false, error: '账号不存在' }, 404);
+
+    const currentHash = await hashPassword(currentPassword, row.salt, row.iterations || PBKDF2_ITERATIONS);
+    if (currentHash !== row.password_hash) {
+        return json({ ok: false, error: '当前密码错误' }, 401);
+    }
+
+    const salt = randomHex(16);
+    const passwordHash = await hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+    await env.DB.prepare(
+        'UPDATE users SET salt = ?, password_hash = ?, iterations = ? WHERE id = ?'
+    ).bind(salt, passwordHash, PBKDF2_ITERATIONS, user.id).run();
+
+    return json({ ok: true });
+}
+
+async function handleDeleteAccount(env, user) {
+    await env.DB.batch([
+        env.DB.prepare('DELETE FROM watch_history WHERE user_id = ?').bind(user.id),
+        env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id)
+    ]);
+    return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0) });
+}
+
 async function handleHistoryGet(request, env, user) {
     const result = await env.DB.prepare(
         'SELECT * FROM watch_history WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?'
@@ -301,6 +341,16 @@ export async function onRequest(context) {
     if (route === 'auth/me' && method === 'GET') {
         const { user } = await requireUser(request, env);
         return json({ ok: true, user });
+    }
+    if (route === 'auth/password' && method === 'POST') {
+        const { user } = await requireUser(request, env);
+        if (!user) return json({ ok: false, error: '请先登录' }, 401);
+        return handleChangePassword(request, env, user);
+    }
+    if (route === 'auth/account' && method === 'DELETE') {
+        const { user } = await requireUser(request, env);
+        if (!user) return json({ ok: false, error: '请先登录' }, 401);
+        return handleDeleteAccount(env, user);
     }
 
     if (route === 'history' || route.startsWith('history/')) {

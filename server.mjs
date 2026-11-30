@@ -132,7 +132,8 @@ function loadPageTemplate(fileName) {
     return fs.readFileSync(path.join(__dirname, fileName), 'utf8')
       .split('{{PASSWORD}}').join('')
       .split('{{AUTH_MODE}}').join(AUTH_MODE)
-      .split('{{PASSWORD_PROTECTED}}').join(config.password ? 'true' : 'false');
+      .split('{{PASSWORD_PROTECTED}}').join(config.password ? 'true' : 'false')
+      .split('{{SITE_AUTH_ENDPOINT}}').join('/api/auth');
   } catch (error) {
     console.error(`读取页面模板失败 (${fileName}):`, error.message);
     return null;

@@ -53,7 +53,8 @@ async function verifyPassword(password) {
     // Node 部署：把密码交给服务端校验，成功后由服务端下发 HttpOnly 会话 Cookie
     if (isCookieAuthMode()) {
         try {
-            const response = await fetch('/api/auth', {
+            const endpoint = window.__ENV__?.SITE_AUTH_ENDPOINT || '/api/auth';
+            const response = await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'same-origin',

@@ -172,7 +172,7 @@
             </div>
 
             <!-- 观看记录同步 -->
-            <div class="p-3 bg-[#151515] rounded-lg shadow-inner">
+            <div id="accountSection" class="p-3 bg-[#151515] rounded-lg shadow-inner">
                 <label class="block text-sm font-medium text-gray-400 mb-3 border-b border-[#333] pb-1">观看记录同步</label>
                 <p id="accountStatus" class="text-xs text-gray-500 mb-2">未登录（记录仅保存在本机）</p>
                 <div id="accountLoggedOut" class="space-y-2">
@@ -192,6 +192,10 @@
                     <div class="flex space-x-2">
                         <button onclick="Account.syncNow()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">立即同步</button>
                         <button onclick="Account.logout()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">退出</button>
+                    </div>
+                    <div class="flex space-x-2">
+                        <button onclick="Account.changePassword()" class="flex-1 bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-xs">修改密码</button>
+                        <button onclick="Account.deleteAccount()" class="flex-1 bg-red-600 hover:bg-red-700 text-white px-2 py-1 rounded text-xs">注销账号</button>
                     </div>
                 </div>
             </div>
@@ -465,6 +469,8 @@
         window.__ENV__.PASSWORD_PROTECTED = "{{PASSWORD_PROTECTED}}";
         // Node 模式：服务端根据会话 Cookie 判断当前是否已登录
         window.__ENV__.AUTH_VERIFIED = "{{AUTH_VERIFIED}}";
+        // 站点登录接口：Node 为 /api/auth，Cloudflare 为 /api/site-auth
+        window.__ENV__.SITE_AUTH_ENDPOINT = "{{SITE_AUTH_ENDPOINT}}";
 
         // 仅 legacy 模式会注入密码哈希（Node 模式注入空字符串）
         window.__ENV__.PASSWORD = "{{PASSWORD}}";
