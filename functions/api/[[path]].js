@@ -80,7 +80,7 @@ async function sha256Hex(value) {
 async function verifyTurnstile(request, env, token) {
     if (!env.TURNSTILE_SECRET_KEY) return true; // 未配置则跳过，兼容自托管
     // Preview 域名不在 Turnstile 白名单，预览环境跳过校验
-    if (/^[a-z0-9-]+\.libretv\.pages\.dev$/i.test(new URL(request.url).hostname)) return true;
+    if (/^[a-z0-9-]+\.libretv-4gl\.pages\.dev$/i.test(new URL(request.url).hostname)) return true;
     if (!token) return false;
     try {
         const body = new URLSearchParams({
@@ -353,7 +353,8 @@ async function handleResetPassword(request, env) {
         return json({ ok: false, error: '请求格式错误' }, 400);
     }
 
-    const username = String(body?.username || '').trim();
+    // 注册/登录都存小写，找回密码也要统一，否则输大写就找不到账号
+    const username = String(body?.username || '').trim().toLowerCase();
     const recoveryCode = normalizeRecoveryCode(body?.recoveryCode);
     const newPassword = String(body?.newPassword || '');
     if (newPassword.length < 6 || newPassword.length > 72) {

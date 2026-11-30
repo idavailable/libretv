@@ -176,7 +176,7 @@
         const siteKey = (window.__ENV__ && window.__ENV__.TURNSTILE_SITE_KEY) || '';
         const container = document.getElementById('turnstileWidget');
         // Pages 预览域名不在 Turnstile 白名单里，跳过渲染（服务端同样跳过校验）
-        const isPreviewHost = /^[a-z0-9-]+\.libretv\.pages\.dev$/i.test(location.hostname);
+        const isPreviewHost = /^[a-z0-9-]+\.libretv-4gl\.pages\.dev$/i.test(location.hostname);
         if (!siteKey || !container || isPreviewHost) return;
         container.classList.remove('hidden');
 

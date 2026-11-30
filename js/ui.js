@@ -23,6 +23,22 @@ function toggleSettings(e) {
     panel.classList.toggle('show');
 }
 
+// 把任意字符串安全地放进 onclick="fn('...')" 的单引号 JS 字符串。
+// 注意不能只把 ' 换成 &#39;：浏览器解析属性时会把实体还原成 '，JS 仍然语法错误。
+// 因此先做 JS 转义（反斜杠、单引号、换行），再做 HTML 属性转义。
+function escapeJsAttr(value) {
+    const escaped = String(value === undefined || value === null ? '' : value)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n');
+    return escaped
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
 // 改进的Toast显示函数 - 支持队列显示多个Toast
 const toastQueue = [];
 let isShowingToast = false;
@@ -437,7 +453,7 @@ function loadViewingHistory() {
 
         // 构建历史记录项HTML，添加删除按钮，需要放在position:relative的容器中
         return `
-            <div class="history-item cursor-pointer relative group" onclick="playFromHistory('${item.url}', '${safeTitle}', ${item.episodeIndex || 0}, ${item.playbackPosition || 0})">
+            <div class="history-item cursor-pointer relative group" onclick="playFromHistory('${escapeJsAttr(item.url)}', '${escapeJsAttr(item.title || '')}', ${Number(item.episodeIndex) || 0}, ${Number(item.playbackPosition) || 0})">
                 <button onclick="event.stopPropagation(); deleteHistoryItem('${safeURL}')"
                         class="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 text-gray-400 hover:text-red-400 p-1 rounded-full hover:bg-gray-800 z-10"
                         title="删除记录">
