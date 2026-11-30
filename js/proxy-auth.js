@@ -21,13 +21,20 @@ async function getPasswordHash() {
         return storedHash;
     }
     
-    // 2. 尝试从密码验证状态获取（password.js 验证后存储的哈希）
+    // 2. 尝试从密码验证状态获取（password.js 验证后存储的是 JSON：
+    //    { verified, timestamp, passwordHash }，不是布尔字符串）
     const passwordVerified = localStorage.getItem('passwordVerified');
-    const storedPasswordHash = localStorage.getItem('passwordHash');
-    if (passwordVerified === 'true' && storedPasswordHash) {
-        localStorage.setItem('proxyAuthHash', storedPasswordHash);
-        cachedPasswordHash = storedPasswordHash;
-        return storedPasswordHash;
+    if (passwordVerified) {
+        try {
+            const { verified, passwordHash: storedPasswordHash } = JSON.parse(passwordVerified) || {};
+            if (verified && typeof storedPasswordHash === 'string' && storedPasswordHash) {
+                localStorage.setItem('proxyAuthHash', storedPasswordHash);
+                cachedPasswordHash = storedPasswordHash;
+                return storedPasswordHash;
+            }
+        } catch (e) {
+            console.warn('解析密码验证状态失败:', e);
+        }
     }
     
     // 3. 尝试从用户输入的密码生成哈希
@@ -112,8 +119,10 @@ function clearAuthCache() {
 }
 
 // 监听密码变化，清除缓存
+// 注意：config.js 里是 const PASSWORD_CONFIG，并未挂到 window 上，
+// 之前用 window.PASSWORD_CONFIG 判断永远为假，导致换密码后旧哈希仍被复用。
 window.addEventListener('storage', (e) => {
-    if (e.key === 'userPassword' || (window.PASSWORD_CONFIG && e.key === window.PASSWORD_CONFIG.localStorageKey)) {
+    if (e.key === 'userPassword' || e.key === 'passwordVerified' || e.key === 'proxyAuthHash') {
         clearAuthCache();
     }
 });

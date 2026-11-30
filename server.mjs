@@ -5,6 +5,7 @@ import cors from 'cors';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -44,55 +45,103 @@ app.use((req, res, next) => {
   next();
 });
 
-function sha256Hash(input) {
-  return new Promise((resolve) => {
-    const hash = crypto.createHash('sha256');
-    hash.update(input);
-    resolve(hash.digest('hex'));
-  });
-}
+// 轻量 gzip 压缩（Node 内置 zlib，无需额外依赖）。
+// 只处理本地静态文本资源，视频/图片等已压缩或大体积的代理响应直接跳过，
+// 避免把二进制内容整体缓冲进内存。JS 包总计约 1MB，压缩后体积可降 ~70%。
+const COMPRESSIBLE_PATH = /\.(?:html?|css|js|mjs|json|svg|txt|xml|map)$/i;
+const COMPRESSIBLE_TYPE = /^(?:text\/|application\/(?:javascript|json|xml|xhtml\+xml|rss\+xml)|image\/svg\+xml)/i;
 
-async function renderPage(filePath, password) {
-  let content = fs.readFileSync(filePath, 'utf8');
-  if (password !== '') {
-    const sha256 = await sha256Hash(password);
-    content = content.replace('{{PASSWORD}}', sha256);
-  } else {
-    content = content.replace('{{PASSWORD}}', '');
-  }
-  return content;
-}
+app.use((req, res, next) => {
+  if (req.method !== 'GET') return next();
+  if (/^\/proxy(\/|$)/.test(req.path)) return next();
+  if (req.path !== '/' && !COMPRESSIBLE_PATH.test(req.path)) return next();
+  if (!/\bgzip\b/i.test(req.headers['accept-encoding'] || '')) return next();
 
-app.get(['/', '/index.html', '/player.html'], async (req, res) => {
-  try {
-    let filePath;
-    switch (req.path) {
-      case '/player.html':
-        filePath = path.join(__dirname, 'player.html');
-        break;
-      default: // '/' 和 '/index.html'
-        filePath = path.join(__dirname, 'index.html');
-        break;
+  const chunks = [];
+  let size = 0;
+  const write = res.write;
+  const end = res.end;
+
+  const collect = (chunk, encoding) => {
+    if (chunk === undefined || chunk === null || typeof chunk === 'function') return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof encoding === 'string' ? encoding : 'utf8');
+    chunks.push(buf);
+    size += buf.length;
+  };
+
+  res.write = function (chunk, encoding, callback) {
+    collect(chunk, encoding);
+    if (typeof encoding === 'function') encoding();
+    else if (typeof callback === 'function') callback();
+    return true;
+  };
+
+  res.end = function (chunk, encoding, callback) {
+    collect(chunk, encoding);
+    if (typeof chunk === 'function') callback = chunk;
+    if (typeof encoding === 'function') callback = encoding;
+
+    const body = Buffer.concat(chunks, size);
+    const status = res.statusCode;
+    const contentType = String(res.getHeader('Content-Type') || '');
+    const shouldCompress = status >= 200 && status < 300 && size >= 1024 &&
+      !res.getHeader('Content-Encoding') && COMPRESSIBLE_TYPE.test(contentType);
+
+    if (!shouldCompress) {
+      if (size > 0) write.call(res, body);
+      return end.call(res, callback);
     }
-    
-    const content = await renderPage(filePath, config.password);
-    res.send(content);
-  } catch (error) {
-    console.error('页面渲染错误:', error);
-    res.status(500).send('读取静态页面失败');
-  }
+
+    zlib.gzip(body, (error, compressed) => {
+      if (error) {
+        if (size > 0) write.call(res, body);
+        return end.call(res, callback);
+      }
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', compressed.length);
+      write.call(res, compressed);
+      end.call(res, callback);
+    });
+  };
+
+  next();
 });
 
-app.get('/s=:keyword', async (req, res) => {
+// 密码哈希在启动时计算一次，供页面注入和代理鉴权复用
+const passwordHash = config.password
+  ? crypto.createHash('sha256').update(config.password).digest('hex')
+  : '';
+
+// 页面模板缓存：启动时读取一次并注入密码哈希。
+// 之前的实现在每个请求里同步读盘 + 重新计算哈希，属于热路径上的无谓 IO。
+function loadPageTemplate(fileName) {
   try {
-    const filePath = path.join(__dirname, 'index.html');
-    const content = await renderPage(filePath, config.password);
-    res.send(content);
+    return fs.readFileSync(path.join(__dirname, fileName), 'utf8').split('{{PASSWORD}}').join(passwordHash);
   } catch (error) {
-    console.error('搜索页面渲染错误:', error);
-    res.status(500).send('读取静态页面失败');
+    console.error(`读取页面模板失败 (${fileName}):`, error.message);
+    return null;
   }
-});
+}
+
+const pageCache = {
+  index: loadPageTemplate('index.html'),
+  player: loadPageTemplate('player.html')
+};
+
+function servePage(res, pageName) {
+  const content = pageCache[pageName];
+  if (content === null) {
+    return res.status(500).send('读取静态页面失败');
+  }
+  // HTML 走协商缓存（ETag），部署更新后可立即生效
+  res.set('Cache-Control', 'no-cache');
+  res.type('html').send(content);
+}
+
+app.get(['/', '/index.html'], (req, res) => servePage(res, 'index'));
+app.get('/player.html', (req, res) => servePage(res, 'player'));
+app.get('/s=:keyword', (req, res) => servePage(res, 'index'));
 
 function isValidUrl(urlString) {
   try {
@@ -130,12 +179,12 @@ function validateProxyAuth(req) {
     return false;
   }
   
-  // 使用 crypto 模块计算 SHA-256 哈希
-  const serverPasswordHash = crypto.createHash('sha256').update(serverPassword).digest('hex');
+  // 复用启动时已计算的哈希，避免每个请求重复计算
+  const serverPasswordHash = passwordHash;
   
   if (!authHash || authHash !== serverPasswordHash) {
+    // 不要把期望的哈希写进日志，否则日志泄漏等同于泄漏密码校验值
     console.warn('代理请求鉴权失败：密码哈希不匹配');
-    console.warn(`期望: ${serverPasswordHash}, 收到: ${authHash}`);
     return false;
   }
   
@@ -233,7 +282,8 @@ const handleProxy = async (req, res) => {
           clearTimeout(timer);
         }
       } catch (error) {
-        if (retries < maxRetries) {
+        // 超时（AbortError）说明上游已经响应过慢，立即重试只会让用户多等一个超时周期
+        if (error.name !== 'AbortError' && retries < maxRetries) {
           retries++;
           log(`重试请求 (${retries}/${maxRetries}): ${targetUrl}`);
           return makeRequest();
@@ -276,6 +326,12 @@ const handleProxy = async (req, res) => {
     // 允许跨域取图（前端 <img> / fetch 均可用）
     res.setHeader('Access-Control-Allow-Origin', '*');
 
+    // 封面图等内容重复访问率高：覆盖上游常见的 no-cache，让浏览器缓存一天，
+    // 显著减少重复代理请求（详情 JSON / m3u8 不在此列，保持上游策略）。
+    if (/^image\//i.test(String(headers['content-type'] || ''))) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
+
     // 以 Buffer 输出，保证二进制完整性；长度由 res.send 自动设置
     const buffer = Buffer.from(await response.arrayBuffer());
     res.status(200).send(buffer);
@@ -295,13 +351,24 @@ app.use('/proxy', (req, res, next) => {
   return handleProxy(req, res);
 });
 
+// 阻断源码/部署配置等非公开文件被 express.static 直接下载
+const PRIVATE_PATHS = /^\/(?:server\.mjs|package(?:-lock)?\.json|Dockerfile|docker-compose\.yml|netlify\.toml|vercel\.json|render\.yaml|nodemon\.json|middleware\.js|CONTRIBUTING\.md|README\.md|LICENSE|_headers|_redirects|\.env(?:\.example)?|api|functions|netlify|\.github|\.git)(?:\/|$)/i;
+
+app.use((req, res, next) => {
+  if (PRIVATE_PATHS.test(req.path)) return res.status(404).send('页面未找到');
+  next();
+});
+
 // 本地开发服务器：js/html 用协商缓存（etag 304），避免改代码后浏览器仍跑旧文件；
+// 第三方库和图片内容不变，可长期缓存，减少重复下载；
 // 部署平台的缓存策略由 Vercel/CF/Netlify 各自控制，与此无关。
 app.use(express.static(path.join(__dirname), {
   maxAge: 0,
   etag: true,
   setHeaders: (res, filePath) => {
-    if (/\.(js|html)$/i.test(filePath)) {
+    if (/[\\/](?:libs|image)[\\/]/.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+    } else if (/\.(js|css|html)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache');
     }
   }

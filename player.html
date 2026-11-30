@@ -223,17 +223,18 @@
         window._jsSha256 = window.sha256;
     </script>
     
-    <script src="libs/hls.min.js" crossorigin="anonymous"></script>
-    <script src="libs/artplayer.min.js" crossorigin="anonymous"></script>
+    <!-- defer 并行下载，执行顺序保持不变（hls → artplayer → 业务脚本） -->
+    <script defer src="libs/hls.min.js" crossorigin="anonymous"></script>
+    <script defer src="libs/artplayer.min.js" crossorigin="anonymous"></script>
 
-    <script src="js/config.js"></script>
-    <script src="js/proxy-auth.js"></script>
-    <script src="js/customer_site.js"></script>
-    <script src="js/password.js"></script>
-    <script src="js/ui.js"></script>
-    <script src="js/api.js"></script>
-    <script src="js/search.js"></script>
-    <script src="js/player.js"></script>
+    <script defer src="js/config.js"></script>
+    <script defer src="js/proxy-auth.js"></script>
+    <script defer src="js/customer_site.js"></script>
+    <script defer src="js/password.js"></script>
+    <script defer src="js/ui.js"></script>
+    <script defer src="js/api.js"></script>
+    <script defer src="js/search.js"></script>
+    <script defer src="js/player.js"></script>
 
     <script>
         // 创建全局环境变量对象
