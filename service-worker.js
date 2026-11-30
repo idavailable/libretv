@@ -3,14 +3,14 @@
 //   - /libs/、/image/：内容基本不变，缓存优先（离线可用、访问最快）
 //   - /js/、/css/：网络优先，失败时回退缓存（避免部署后一直跑旧脚本）
 //   - HTML / /proxy / /api：不缓存，保证密码状态和代理鉴权始终最新
-const CACHE_NAME = 'libretv-static-v4';
+const CACHE_NAME = 'libretv-static-v5';
 const CACHE_PREFIX = 'libretv-static-';
 
 self.addEventListener('install', event => {
     // 只预缓存一个不含账号状态的离线页，避免缓存带登录态的 HTML
     event.waitUntil(
         caches.open(CACHE_NAME)
-            .then(cache => cache.add('/offline.html'))
+            .then(cache => cache.add('/offline'))
             .catch(() => null)
     );
     self.skipWaiting();
@@ -49,7 +49,7 @@ self.addEventListener('fetch', event => {
                 return await fetch(request);
             } catch {
                 const cache = await caches.open(CACHE_NAME);
-                const offline = await cache.match('/offline.html');
+                const offline = await cache.match('/offline');
                 return offline || new Response('当前处于离线状态', {
                     status: 503,
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' }
