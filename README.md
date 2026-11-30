@@ -27,7 +27,8 @@ LibreTV 是一个轻量级、免费的在线视频搜索与观看平台，提供
 
 ## 🚨 重要声明
 
-- 本项目仅供学习和个人使用，为避免版权纠纷，必须设置PASSWORD环境变量
+- 本项目仅供学习和个人使用，为避免版权纠纷，建议不要公开分享实例
+- 站点默认采用注册制：无需访问密码，未登录用户仅可试看 30 秒；如需要私有实例，仍可设置 `PASSWORD` 重新启用访问密码
 - 请勿将部署的实例用于商业用途或公开服务
 - 如因公开分享导致的任何法律问题，用户需自行承担责任
 - 项目开发者不对用户的使用行为承担任何法律责任
@@ -55,7 +56,11 @@ Pull Bot 会反复触发无效的 PR 和垃圾邮件，严重干扰项目维护�
 4. 使用以下设置：
    - 构建命令：留空（无需构建）
    - 输出目录：留空（默认为根目录）
-5. **⚠️ 重要：在"设置" > "环境变量"中添加 `PASSWORD` 变量（必须设置）**
+5. **配置环境变量与数据库**（在"设置" > "环境变量"中）：
+   - `AUTH_SECRET`：必填，任意随机字符串（用于账号会话签名，可用 `openssl rand -hex 32` 生成）
+   - `PASSWORD`：可选，设置后会重新启用整站访问密码
+   - `ADMIN_USERNAME`：可选，默认为 `admin`，用于查看运行日志
+   - 在 Settings > Functions > D1 database bindings 中绑定一个 D1 数据库，变量名填 `DB`，并执行 `db/schema.sql`
 6. 点击"保存并部署"
 
 ### Vercel
@@ -63,7 +68,7 @@ Pull Bot 会反复触发无效的 PR 和垃圾邮件，严重干扰项目维护�
 1. Fork 或克隆本仓库到您的 GitHub/GitLab 账户
 2. 登录 [Vercel](https://vercel.com/)，点击"New Project"
 3. 导入您的仓库，使用默认设置
-4. **⚠️ 重要：在"Settings" > "Environment Variables"中添加 `PASSWORD` 变量（必须设置）**
+4. 在 "Settings" > "Environment Variables" 中添加 `AUTH_SECRET`（账号会话签名，必填）；`PASSWORD` 可选，设置后启用整站访问密码
 5. 点击"Deploy"
 
 
@@ -73,7 +78,7 @@ docker run -d \
   --name libretv \
   --restart unless-stopped \
   -p 8899:8080 \
-  -e PASSWORD=your_password \
+  -e AUTH_SECRET=your_random_secret \
   bestzwei/libretv:latest
 ```
 
@@ -89,7 +94,8 @@ services:
     ports:
       - "8899:8080" # 将内部 8080 端口映射到主机的 8899 端口
     environment:
-      - PASSWORD=${PASSWORD:-111111} # 可将 111111 修改为你想要的密码，默认为 your_password
+      - AUTH_SECRET=${AUTH_SECRET:-change_me} # 账号会话签名密钥，务必改成随机值
+      # - PASSWORD=your_password            # 可选：设置后启用整站访问密码
     restart: unless-stopped
 ```
 启动 LibreTV：
@@ -120,9 +126,14 @@ npm run dev
 
 ## 🔧 自定义配置
 
-### 密码保护
+### 账号、观看记录与日志
 
-**重要提示**: 为确保安全，所有部署都必须设置 PASSWORD 环境变量，否则用户将看到设置密码的提示。
+- 默认注册制：用户自助注册，登录后观看记录在多端同步；未登录仅可试看 30 秒。
+- 注册时返回一次性「恢复码」，用于忘记密码时重置；登录后也可在设置中生成新恢复码。
+- 修改密码会使其他设备上的旧会话立即失效。
+- 前端异常会上报到 `POST /api/log`；管理员登录后访问 `/logs.html` 查看，日志保留 30 天。
+- 备份数据库：`CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run backup:d1`，可配合系统 cron 定时执行。
+- `PASSWORD` 仍可作为可选的整站访问密码；未设置时站点公开。
 
 
 ### API兼容性

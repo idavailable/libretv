@@ -412,8 +412,27 @@ async function safeFetch(targetUrl, headers) {
 // 验证代理请求的鉴权：优先校验 HttpOnly 会话 Cookie；
 // 仅在 ALLOW_QUERY_AUTH=true 时兼容旧的 ?auth=<sha256>&t=<ts> 方案。
 function validateProxyAuth(req) {
-  // 未设置访问密码时（注册制部署），代理对所有人开放
-  if (!config.password) return true;
+  // 未设置访问密码时（注册制部署），代理对本站页面开放，拦截跨站引用
+  if (!config.password) {
+    if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+    const host = req.headers.host;
+    const origin = req.headers.origin;
+    if (origin) {
+      try {
+        if (new URL(origin).host !== host) return false;
+      } catch {
+        return false;
+      }
+    }
+    if (req.headers.referer) {
+      try {
+        if (new URL(req.headers.referer).host !== host) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
   if (verifyAuthCookie(req)) return true;
 
   if (!ALLOW_QUERY_AUTH) {

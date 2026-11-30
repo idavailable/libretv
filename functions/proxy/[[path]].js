@@ -77,9 +77,25 @@ export async function onRequest(context) {
     // 验证代理请求的鉴权：优先服务端会话 Cookie；
     // 仅在显式设置 ALLOW_QUERY_AUTH=true 时兼容旧的 ?auth=<sha256> 方案。
     async function validateAuth(request, env) {
-        // 站点已改为注册制、不再设置访问密码：此时代理对所有人开放
-        // （未登录用户的 30 秒限制由播放器控制）。
-        if (!env.PASSWORD) return true;
+        // 站点已改为注册制、不再设置访问密码：代理对本站页面开放。
+        // 拦截跨站引用（防盗链），降低被当成公共代理刷流量的风险。
+        if (!env.PASSWORD) {
+            const siteOrigin = new URL(request.url).origin;
+            if (request.headers.get('sec-fetch-site') === 'cross-site') return false;
+
+            const origin = request.headers.get('origin');
+            if (origin && origin !== siteOrigin) return false;
+
+            const referer = request.headers.get('referer');
+            if (referer) {
+                try {
+                    if (new URL(referer).origin !== siteOrigin) return false;
+                } catch {
+                    return false;
+                }
+            }
+            return true;
+        }
         if (await verifySiteSession(request, env)) return true;
 
         if (env.ALLOW_QUERY_AUTH === 'true') {
