@@ -334,6 +334,10 @@
         }
     }
 
+    // 供播放页等待“是否已登录”的判定，避免账号状态未加载就放行
+    let resolveReady;
+    const ready = new Promise(resolve => { resolveReady = resolve; });
+
     // 账号操作面板：替代 prompt()，移动端可用
     let actionMode = null;
 
@@ -476,12 +480,14 @@
         regenerateRecovery,
         submitAction,
         cancelAction,
-        get user() { return state.user; }
+        ready,
+        get user() { return state.user; },
+        get available() { return window.__ACCOUNT_SUPPORTED__ === true; }
     };
 
     document.addEventListener('DOMContentLoaded', () => {
         updateUI();
         renderTurnstile();
-        loadMe();
+        loadMe().finally(() => resolveReady());
     });
 })();

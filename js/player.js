@@ -221,9 +221,18 @@ function initializePageContent() {
     document.title = currentVideoTitle + ' - LibreTV播放器';
     document.getElementById('videoTitle').textContent = currentVideoTitle;
 
-    // 初始化播放器
+    // 初始化播放器：注册制下未登录不允许播放
     if (videoUrl) {
-        initPlayer(videoUrl);
+        (async () => {
+            if (window.Account && window.Account.ready) {
+                try { await window.Account.ready; } catch { /* 忽略 */ }
+            }
+            if (window.Account && window.Account.available && !window.Account.user) {
+                showLoginRequired();
+                return;
+            }
+            initPlayer(videoUrl);
+        })();
     } else {
         showError('无效的视频链接');
     }
@@ -637,7 +646,6 @@ function initPlayer(videoUrl) {
     // 播放器加载完成后初始隐藏工具栏
     art.on('ready', () => {
         hideControls();
-        setupAnonymousPreviewLimit();
 
         // 登录后跳回播放页时恢复进度
         const resumeAt = parseFloat(new URLSearchParams(location.search).get('pos') || '0');
@@ -809,6 +817,26 @@ function filterAdsFromM3U8(m3u8Content, strictMode = false) {
 
 
 // 显示错误
+// 未登录不允许播放：直接覆盖播放器并引导登录/注册
+function showLoginRequired() {
+    const loadingEl = document.getElementById('player-loading');
+    if (loadingEl) loadingEl.style.display = 'none';
+    if (document.getElementById('loginRequiredGate')) return;
+
+    const next = encodeURIComponent(location.pathname + location.search);
+    const gate = document.createElement('div');
+    gate.id = 'loginRequiredGate';
+    gate.className = 'fixed inset-0 z-[80] flex items-center justify-center bg-black/90 px-4';
+    gate.innerHTML = `
+        <div class="bg-[#151515] border border-[#333] rounded-xl p-6 max-w-sm w-full text-center">
+            <h3 class="text-lg font-semibold text-white mb-2">登录后即可观看</h3>
+            <p class="text-sm text-gray-400 mb-4">站点采用注册制，注册后还能同步观看记录。</p>
+            <a href="/?account=1&login=1&next=${next}" class="block w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">登录 / 注册</a>
+        </div>
+    `;
+    document.body.appendChild(gate);
+}
+
 function showError(message) {
     // 在视频已经播放的情况下不显示错误
     if (art && art.video && art.video.currentTime > 1) {
@@ -1797,91 +1825,5 @@ async function switchToResource(sourceKey, vodId) {
         showToast('切换资源失败，请稍后重试', 'error');
     } finally {
         hideLoading();
-    }
-}
-
-// 未登录仅可试看 30 秒：按视频累计播放时长（同一标签页内有效），
-// 达到上限后暂停并提示登录/注册。
-const ANON_PREVIEW_SECONDS = 30;
-
-function setupAnonymousPreviewLimit() {
-    if (!art || !art.video) return;
-    if (window.__anonPreviewSetup) return;
-    window.__anonPreviewSetup = true;
-    const video = art.video;
-    const storageKey = 'anonPreviewSeconds_' + (getVideoId() || location.pathname);
-    let accumulated = 0;
-    let lastTime = null;
-    let blocked = false;
-
-    try {
-        accumulated = parseFloat(sessionStorage.getItem(storageKey) || '0') || 0;
-    } catch {
-        accumulated = 0;
-    }
-
-    // 本地 Node 部署没有账号系统，整个站点不存在“登录后解除限制”的路径，
-    // 因此不做 30 秒限制，避免永久只能试看。
-    const isLoggedIn = () =>
-        window.__ACCOUNT_SUPPORTED__ === false || !!(window.Account && window.Account.user);
-
-    const showGate = () => {
-        if (document.getElementById('anonPreviewGate')) return;
-        // 带上当前进度，登录后回到播放页并续播
-        const backUrl = new URL(location.href);
-        backUrl.searchParams.set('pos', String(Math.floor(video.currentTime || 0)));
-        const next = encodeURIComponent(backUrl.pathname + backUrl.search);
-        const gate = document.createElement('div');
-        gate.id = 'anonPreviewGate';
-        gate.className = 'fixed inset-0 z-[80] flex items-center justify-center bg-black/85 px-4';
-        gate.innerHTML = `
-            <div class="bg-[#151515] border border-[#333] rounded-xl p-6 max-w-sm w-full text-center">
-                <h3 class="text-lg font-semibold text-white mb-2">未登录仅可试看 30 秒</h3>
-                <p class="text-sm text-gray-400 mb-4">注册账号后可继续观看，并同步观看记录。</p>
-                <a href="/?account=1&login=1&next=${next}" class="block w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">登录 / 注册</a>
-            </div>
-        `;
-        document.body.appendChild(gate);
-    };
-
-    const blockPlayback = () => {
-        if (blocked) {
-            video.pause();
-            showGate();
-        }
-    };
-
-    video.addEventListener('play', blockPlayback);
-    video.addEventListener('timeupdate', () => {
-        if (isLoggedIn()) {
-            lastTime = video.currentTime;
-            return;
-        }
-        if (blocked) return;
-
-        if (lastTime !== null && !video.paused) {
-            const delta = video.currentTime - lastTime;
-            if (delta > 0 && delta < 2) {
-                accumulated += delta;
-                try {
-                    sessionStorage.setItem(storageKey, String(accumulated));
-                } catch {
-                    // 忽略存储失败
-                }
-            }
-        }
-        lastTime = video.currentTime;
-
-        if (accumulated >= ANON_PREVIEW_SECONDS) {
-            blocked = true;
-            video.pause();
-            showGate();
-        }
-    });
-
-    if (accumulated >= ANON_PREVIEW_SECONDS) {
-        blocked = true;
-        video.pause();
-        showGate();
     }
 }
