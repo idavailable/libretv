@@ -77,10 +77,17 @@ async function sha256Hex(value) {
     return bytesToHex(new Uint8Array(digest));
 }
 
+function isPreviewDeployment(request, env) {
+    // Pages 运行时提供当前分支：非 main（含 trae/agent-* 分支）即预览环境
+    if (env.CF_PAGES_BRANCH) return env.CF_PAGES_BRANCH !== 'main';
+    // 兜底：没有分支信息时按预览域名判断（生产部署别名也可以访问，故仅作兜底）
+    return /^[a-z0-9-]+\.libretv-4gl\.pages\.dev$/i.test(new URL(request.url).hostname);
+}
+
 async function verifyTurnstile(request, env, token) {
     if (!env.TURNSTILE_SECRET_KEY) return true; // 未配置则跳过，兼容自托管
-    // Preview 域名不在 Turnstile 白名单，预览环境跳过校验
-    if (/^[a-z0-9-]+\.libretv-4gl\.pages\.dev$/i.test(new URL(request.url).hostname)) return true;
+    // 预览环境域名不在 Turnstile 白名单，跳过校验
+    if (isPreviewDeployment(request, env)) return true;
     if (!token) return false;
     try {
         const body = new URLSearchParams({
