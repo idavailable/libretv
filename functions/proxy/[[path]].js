@@ -308,9 +308,11 @@ export async function onRequest(context) {
             return { content, contentType, responseHeaders: response.headers, isBinary: false }; // 同时返回原始响应头
 
         } catch (error) {
-             logDebug(`请求彻底失败: ${targetUrl}: ${error.message}`);
-            // 抛出更详细的错误
-            throw new Error(`请求目标URL失败 ${targetUrl}: ${error.message}`);
+            logDebug(`请求彻底失败: ${targetUrl}: ${error.message}`);
+            // 保留 status，避免下游统一按 500 返回（非法目标应是 400）
+            const wrapped = new Error(`请求目标URL失败 ${targetUrl}: ${error.message}`);
+            if (error.status) wrapped.status = error.status;
+            throw wrapped;
         }
     }
 
@@ -549,6 +551,13 @@ export async function onRequest(context) {
         if (!targetUrl) {
             logDebug(`无效的代理请求路径: ${url.pathname}`);
             return createResponse("无效的代理请求。路径应为 /proxy/<经过编码的URL>", 400);
+        }
+
+        if (isBlockedTarget(targetUrl)) {
+            console.warn(`代理拒绝内网/非法目标: ${targetUrl}`);
+            return createResponse(JSON.stringify({ success: false, error: '目标地址不被允许' }), 400, {
+                'Content-Type': 'application/json'
+            });
         }
 
         logDebug(`收到代理请求: ${targetUrl}`);
