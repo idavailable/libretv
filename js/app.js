@@ -2,10 +2,13 @@
 // 注意：不要放 unavailable: true 的失效源，否则会出现「点开没资源」。
 const DEFAULT_SELECTED_APIS = ['dyttzyapi.com', 'bfzy.tv', 'ffzy', 'www.moduzy.net']; // 默认选中资源
 
-// 搜索结果缓存：相同关键词 + 相同源组合在 5 分钟内直接复用，避免重复打上游
-const searchCache = new Map();
+// 搜索结果缓存：相同关键词 + 相同源组合在 5 分钟内直接复用，避免重复打上游。
+// localStorage 持久化（SimpleTTLCache，config.js 定义）：刷新页面 / 返回搜索页仍然命中。
 const SEARCH_CACHE_TTL = 5 * 60 * 1000;
 const SEARCH_CACHE_MAX = 30;
+const searchCache = SimpleTTLCache('search', SEARCH_CACHE_TTL, SEARCH_CACHE_MAX);
+// 详情（集数列表）缓存：同一视频 5 分钟内重复打开详情面板不发请求
+const detailCache = SimpleTTLCache('detail', 5 * 60 * 1000, 20);
 
 // 将来自采集站的数据转义后再拼进 innerHTML，避免片名/简介里的 <script> 被当作标签执行
 function escapeHtml(value) {
@@ -685,8 +688,8 @@ async function search() {
         let allResults = [];
         const cacheKey = `${query}::${selectedAPIs.slice().sort().join(',')}`;
         const cached = searchCache.get(cacheKey);
-        if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL) {
-            allResults = cached.data;
+        if (cached) {
+            allResults = cached.value;
         } else {
             // 本次搜索选中的源数量会影响兜底策略：
             // 源很多时若某个源还要逐页扫列表，会明显拖慢整体响应，
@@ -705,10 +708,8 @@ async function search() {
                 }
             });
 
-            if (searchCache.size >= SEARCH_CACHE_MAX) {
-                searchCache.delete(searchCache.keys().next().value);
-            }
-            searchCache.set(cacheKey, { at: Date.now(), data: allResults });
+            // SimpleTTLCache 内部自动裁剪超量与过期条目
+            searchCache.set(cacheKey, allResults);
         }
 
         // 对搜索结果进行排序：按名称优先，名称相同时按接口源排序
@@ -951,12 +952,21 @@ async function showDetails(id, vod_name, sourceCode) {
             apiParams = '&source=' + sourceCode;
         }
 
-        // Add a timestamp to prevent caching
-        const timestamp = new Date().getTime();
-        const cacheBuster = `&_t=${timestamp}`;
-        const response = await fetch(`/api/detail?id=${encodeURIComponent(id)}${apiParams}${cacheBuster}`);
+        // 详情结果带 5 分钟 TTL 缓存：重复打开同一视频的面板不再打上游
+        const detailCacheKey = `${sourceCode}::${id}`;
+        let data = detailCache.get(detailCacheKey)?.value;
+        if (!data) {
+            // Add a timestamp to prevent caching
+            const timestamp = new Date().getTime();
+            const cacheBuster = `&_t=${timestamp}`;
+            const response = await fetch(`/api/detail?id=${encodeURIComponent(id)}${apiParams}${cacheBuster}`);
 
-        const data = await response.json();
+            data = await response.json();
+            // 只缓存有集数的成功结果
+            if (data && data.episodes && data.episodes.length > 0) {
+                detailCache.set(detailCacheKey, data);
+            }
+        }
 
         const modal = document.getElementById('modal');
         const modalTitle = document.getElementById('modalTitle');

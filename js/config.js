@@ -254,3 +254,53 @@ const CUSTOM_API_CONFIG = {
 
 // 隐藏内置黄色采集站API的变量
 const HIDE_BUILTIN_ADULT_APIS = false;
+
+// 轻量 TTL 缓存工厂：内存 Map + localStorage 双层存储。
+// 用于搜索结果 / 详情 / 源测速等“刷新后仍可复用”的数据。
+// get(key) 返回 { value, age } 或 null；set(key, value) 写入并裁剪超量条目；
+// localStorage 写满（QuotaExceededError）时静默降级为纯内存缓存。
+function SimpleTTLCache(namespace, ttlMs, maxEntries) {
+    const storeKey = `ttlCache_${namespace}`;
+    let mem;
+    try {
+        mem = new Map(JSON.parse(localStorage.getItem(storeKey) || '[]'));
+    } catch (e) {
+        mem = new Map();
+    }
+    // 初始化时清掉过期条目
+    const now = Date.now();
+    for (const [k, v] of mem) {
+        if (!v || !v.at || now - v.at > ttlMs) mem.delete(k);
+    }
+
+    function persist() {
+        try {
+            localStorage.setItem(storeKey, JSON.stringify([...mem.entries()]));
+        } catch (e) {
+            // 写满则丢弃最旧的条目重试一次，仍失败就放弃持久化（保留内存层）
+            try {
+                const keys = [...mem.keys()];
+                keys.slice(0, Math.ceil(keys.length / 2)).forEach(k => mem.delete(k));
+                localStorage.setItem(storeKey, JSON.stringify([...mem.entries()]));
+            } catch (e2) { /* 降级为纯内存 */ }
+        }
+    }
+
+    return {
+        get(key) {
+            const entry = mem.get(key);
+            if (!entry || Date.now() - entry.at > ttlMs) return null;
+            return { value: entry.data, age: Date.now() - entry.at };
+        },
+        set(key, data) {
+            if (mem.size >= maxEntries) mem.delete(mem.keys().next().value);
+            mem.set(key, { at: Date.now(), data });
+            persist();
+        },
+        clear() {
+            mem.clear();
+            try { localStorage.removeItem(storeKey); } catch (e) { }
+        }
+    };
+}
+window.SimpleTTLCache = SimpleTTLCache;
