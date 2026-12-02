@@ -870,7 +870,17 @@ async function search() {
             `;
         }).join('');
 
-        resultsDiv.innerHTML = safeResults;
+        // 没有完全同名的影片时给出提示，避免把模糊匹配结果当成目标影片误点
+        // （典型场景：从豆瓣点开的小众外语片，采集站未收录）
+        const hasExactMatch = allResults.some(r => (r.vod_name || '').trim() === query.trim());
+        const exactMatchBanner = hasExactMatch ? '' : `
+            <div class="col-span-full bg-[#181828] border border-[#333] rounded-lg px-4 py-3 text-sm text-gray-300">
+                <span class="text-yellow-400">提示：</span>各采集站中未找到与「${escapeHtml(query)}」完全同名的影片，
+                以下为包含关键词的模糊匹配结果，点开前请留意片名；小众外语片可能未被收录，可尝试搜索其他译名。
+            </div>
+        `;
+
+        resultsDiv.innerHTML = exactMatchBanner + safeResults;
     } catch (error) {
         console.error('搜索错误:', error);
         if (error.name === 'AbortError') {
@@ -1500,6 +1510,86 @@ function renderContinueWatching() {
         `;
     }).join('');
     area.classList.remove('hidden');
+
+    // 旧记录没有封面：后台补查一次详情接口回填
+    backfillContinueWatchingCovers(history);
+}
+
+// 构建详情接口参数（内置源与自定义源通用）
+function buildDetailApiParams(sourceCode) {
+    if (sourceCode.startsWith('custom_')) {
+        const customApi = getCustomApiInfo(sourceCode.replace('custom_', ''));
+        if (!customApi) return null;
+        if (customApi.detail) {
+            return '&customApi=' + encodeURIComponent(customApi.url) +
+                '&customDetail=' + encodeURIComponent(customApi.detail) + '&source=custom';
+        }
+        return '&customApi=' + encodeURIComponent(customApi.url) + '&source=custom';
+    }
+    return '&source=' + sourceCode;
+}
+
+const coverBackfillInflight = new Set();
+
+// 回填观看历史里缺失的封面：查详情（带 5 分钟 TTL 缓存），
+// 成功后写回 localStorage 并整体重渲染一次
+async function backfillContinueWatchingCovers(items) {
+    const candidates = items
+        .filter(item => !item.cover && item.sourceCode && item.vod_id)
+        .slice(0, 6);
+    if (candidates.length === 0) return;
+
+    let updated = false;
+    await Promise.all(candidates.map(async (item) => {
+        const cacheKey = `${item.sourceCode}::${item.vod_id}`;
+        if (coverBackfillInflight.has(cacheKey)) return;
+        coverBackfillInflight.add(cacheKey);
+        try {
+            const apiParams = buildDetailApiParams(item.sourceCode);
+            if (!apiParams) return;
+
+            let data = detailCache.get(cacheKey)?.value;
+            if (!data) {
+                const response = await fetch(`/api/detail?id=${encodeURIComponent(item.vod_id)}${apiParams}&_t=${Date.now()}`);
+                data = await response.json();
+                if (data && data.episodes && data.episodes.length > 0) {
+                    detailCache.set(cacheKey, data);
+                }
+            }
+
+            const cover = data && data.videoInfo && data.videoInfo.cover;
+            if (!cover) return;
+
+            // 回写观看历史
+            try {
+                const history = getViewingHistory();
+                const idx = history.findIndex(h => h.url === item.url);
+                if (idx !== -1) {
+                    history[idx].cover = cover;
+                    localStorage.setItem('viewingHistory', JSON.stringify(history));
+                    updated = true;
+                }
+            } catch (e) { }
+
+            // 顺带回填追剧收藏里的同片名条目
+            if (typeof getFavorites === 'function') {
+                try {
+                    const favorites = getFavorites();
+                    const fidx = favorites.findIndex(f => f.title === item.title);
+                    if (fidx !== -1 && !favorites[fidx].cover) {
+                        favorites[fidx].cover = cover;
+                        localStorage.setItem('favoriteShows', JSON.stringify(favorites));
+                    }
+                } catch (e) { }
+            }
+        } catch (e) {
+            // 拿不到封面就继续用首字占位
+        } finally {
+            coverBackfillInflight.delete(cacheKey);
+        }
+    }));
+
+    if (updated) renderContinueWatching();
 }
 
 // ---------- 源健康检查 ----------
