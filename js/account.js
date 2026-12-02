@@ -3,9 +3,12 @@
     const state = { user: null, syncing: false, timer: null, lastPushAt: 0 };
 
     function api(path, options = {}) {
+        // 12 秒超时：国内直连 Cloudflare 时请求可能长时间 stall，
+        // 没有超时会导致登录按钮永远转圈且没有任何提示
         return fetch(path, {
             credentials: 'same-origin',
             cache: 'no-store',
+            signal: AbortSignal.timeout(12000),
             ...options
         });
     }
@@ -171,6 +174,12 @@
     }
 
     let turnstileId = null;
+    let turnstileLoadFailed = false;
+
+    function hideTurnstileWidget() {
+        const container = document.getElementById('turnstileWidget');
+        if (container) container.classList.add('hidden');
+    }
 
     function renderTurnstile() {
         const siteKey = (window.__ENV__ && window.__ENV__.TURNSTILE_SITE_KEY) || '';
@@ -183,7 +192,17 @@
         const render = () => {
             if (!window.turnstile || turnstileId !== null) return;
             try {
-                turnstileId = window.turnstile.render(container, { sitekey: siteKey, theme: 'dark' });
+                turnstileId = window.turnstile.render(container, {
+                    sitekey: siteKey,
+                    theme: 'dark',
+                    // challenges.cloudflare.com 在国内直连经常不可达，
+                    // 验证失败时隐藏组件避免用户误以为登录被它挡住（登录不依赖人机验证）
+                    'error-callback': function () {
+                        turnstileLoadFailed = true;
+                        hideTurnstileWidget();
+                    },
+                    'expired-callback': function () { resetTurnstile(); }
+                });
             } catch {
                 // 重复渲染时忽略
             }
@@ -200,6 +219,11 @@
         script.async = true;
         script.defer = true;
         script.onload = render;
+        // 脚本加载失败（国内常见）时隐藏组件并标记，注册按钮给出明确指引
+        script.onerror = function () {
+            turnstileLoadFailed = true;
+            hideTurnstileWidget();
+        };
         document.head.appendChild(script);
     }
 
@@ -230,7 +254,11 @@
         const siteKey = (window.__ENV__ && window.__ENV__.TURNSTILE_SITE_KEY) || '';
         const captchaToken = requireCaptcha && siteKey ? turnstileToken() : '';
         if (requireCaptcha && siteKey && !captchaToken) {
-            showMessage('请先完成人机验证', 'warning');
+            if (turnstileLoadFailed) {
+                showMessage('人机验证组件加载失败（国内直连常见）。注册请开代理重试，或由站长删除 TURNSTILE 环境变量关闭验证', 'error');
+            } else {
+                showMessage('请先完成人机验证', 'warning');
+            }
             return;
         }
 
@@ -268,7 +296,11 @@
             }
         } catch (error) {
             console.error('账号操作失败:', error);
-            showMessage('网络错误，请稍后重试', 'error');
+            if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+                showMessage('连接超时：国内直连 Cloudflare 常不稳定，请开代理后重试', 'error');
+            } else {
+                showMessage('网络错误，请稍后重试', 'error');
+            }
         }
     }
 
