@@ -49,6 +49,11 @@
             <h3 class="text-xl font-bold gradient-text mx-auto">观看历史</h3>
             <div class="w-4"></div> <!-- 添加一个占位元素以确保标题居中 -->
         </div>
+        <!-- 历史/追剧切换标签 -->
+        <div class="flex space-x-2 mb-3">
+            <button id="tabHistoryBtn" onclick="showHistoryTab('history')" class="flex-1 px-3 py-1.5 text-sm rounded-lg transition-colors">观看历史</button>
+            <button id="tabFavoritesBtn" onclick="showHistoryTab('favorites')" class="flex-1 px-3 py-1.5 text-sm rounded-lg transition-colors">我的追剧</button>
+        </div>
         <div id="historyList" class="pb-4">
             <!-- 历史记录将在这里动态显示 -->
             <div class="text-center text-gray-500 py-8">暂无观看记录</div>
@@ -81,6 +86,14 @@
                     <button onclick="selectAllAPIs(false)" class="px-2 py-1 bg-[#333] hover:bg-[#444] text-white text-xs rounded">全不选</button>
                     <button onclick="selectAllAPIs(true, true)" class="px-2 py-1 bg-[#333] hover:bg-[#444] text-white text-xs rounded">全选普通资源</button>
                 </div>
+
+                <!-- 源健康检查 -->
+                <div class="flex items-center space-x-2 mb-3">
+                    <button onclick="checkSourceHealth()" id="healthCheckBtn" class="px-2 py-1 bg-[#333] hover:bg-[#444] text-white text-xs rounded">检测源可用性</button>
+                    <button onclick="removeDeadSources()" id="removeDeadBtn" class="hidden px-2 py-1 bg-red-900/60 hover:bg-red-900 text-red-300 text-xs rounded">移除不可达源</button>
+                    <span id="healthCheckStatus" class="text-xs text-gray-500"></span>
+                </div>
+                <div id="healthResults" class="hidden text-xs space-y-1 mb-3"></div>
                 
                 <!-- API选择区域 - 使用滚动区域 -->
                 <div class="max-h-40 overflow-y-auto bg-[#191919] p-2 rounded-lg mb-3">
@@ -283,6 +296,14 @@
                 </div>
             </div>
             
+            <!-- 继续观看：最近在看/追剧横排 -->
+            <div id="continueWatchingArea" class="w-full my-4 hidden">
+                <div class="mx-auto max-w-screen-xl px-2">
+                    <h2 class="text-lg font-bold text-white mb-3">继续观看</h2>
+                    <div id="continueWatchingList" class="flex overflow-x-auto pb-2 gap-3"></div>
+                </div>
+            </div>
+
             <!-- 豆瓣热门推荐区域: 默认隐藏，现在位于搜索区域下方，调整宽度 -->
             <div id="doubanArea" class="w-full my-8 hidden">
                 <div class="mx-auto max-w-screen-xl px-2">

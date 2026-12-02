@@ -91,6 +91,7 @@ let shortcutHintTimeout = null; // 用于控制快捷键提示显示时间
 let adFilteringEnabled = true; // 默认开启广告过滤
 let progressSaveInterval = null; // 定期保存进度的计时器
 let currentVideoUrl = ''; // 记录当前实际的视频URL
+let currentVideoCover = ''; // 当前视频封面（用于观看历史/追剧展示）
 const isWebkit = (typeof window.webkitConvertPointFromNodeToPage === 'function')
 Artplayer.FULLSCREEN_WEB_IN_BODY = true;
 
@@ -151,6 +152,11 @@ function initializePageContent() {
                 if (!urlParams.has('title') && nestedTitle) {
                     url.searchParams.set('title', nestedTitle);
                 }
+                // 历史重定向链接里也透传封面
+                const nestedPic = nestedUrlParams.get('pic');
+                if (!urlParams.has('pic') && nestedPic) {
+                    url.searchParams.set('pic', nestedPic);
+                }
                 // 替换当前URL
                 window.history.replaceState({}, '', url);
             } else {
@@ -162,6 +168,19 @@ function initializePageContent() {
 
     // 保存当前视频URL
     currentVideoUrl = videoUrl || '';
+
+    // 封面（由详情页透传，用于观看历史/追剧封面展示）
+    currentVideoCover = urlParams.get('pic') || '';
+    if (currentVideoCover) {
+        try { localStorage.setItem('currentVideoCover', currentVideoCover); } catch (e) { }
+    } else {
+        // 无 pic 参数时，仅当标题与上次播放一致才复用缓存的封面，避免张冠李戴
+        try {
+            if (currentVideoTitle && currentVideoTitle === localStorage.getItem('currentVideoTitle')) {
+                currentVideoCover = localStorage.getItem('currentVideoCover') || '';
+            }
+        } catch (e) { }
+    }
 
     // 从localStorage获取数据
     currentVideoTitle = title || localStorage.getItem('currentVideoTitle') || '未知视频';
@@ -456,7 +475,7 @@ function initPlayer(videoUrl) {
         url: videoUrl,
         type: 'm3u8',
         title: videoTitle,
-        volume: 0.8,
+        volume: parseFloat(localStorage.getItem('playerVolume') || '0.8'), // 记忆上次音量
         isLive: false,
         muted: false,
         autoplay: true,
@@ -667,6 +686,19 @@ function initPlayer(videoUrl) {
         if (resumeAt > 0) art.currentTime = resumeAt;
     });
 
+    // 记忆音量（下次打开自动恢复）
+    art.on('video:volumechange', function () {
+        try { localStorage.setItem('playerVolume', String(art.volume)); } catch (e) { }
+    });
+
+    // 记忆倍速（下次打开自动恢复）
+    art.on('video:ratechange', function () {
+        const rate = art.video && art.video.playbackRate;
+        if (rate && rate > 0 && rate <= 4) {
+            try { localStorage.setItem('playerPlaybackRate', String(rate)); } catch (e) { }
+        }
+    });
+
     // 全屏 Web 模式处理
     art.on('fullscreenWeb', function (isFullScreen) {
         handleFullScreen(isFullScreen, true);
@@ -710,6 +742,23 @@ function initPlayer(videoUrl) {
             } catch (e) {
             }
         }
+
+        // 恢复记忆的倍速
+        try {
+            const savedRate = parseFloat(localStorage.getItem('playerPlaybackRate') || '1');
+            if (savedRate >= 0.5 && savedRate <= 4 && savedRate !== 1) {
+                art.video.playbackRate = savedRate;
+            }
+        } catch (e) { }
+
+        // 自动跳过片头（每剧记忆，未恢复历史进度时才生效）
+        try {
+            const introOffset = getSkipIntroOffsets()[currentVideoTitle];
+            if (introOffset > 10 && introOffset < art.duration * 0.5 && art.video.currentTime < introOffset) {
+                art.currentTime = introOffset;
+                showToast('已自动跳过片头', 'success');
+            }
+        } catch (e) { }
 
         // 设置进度条点击监听
         setupProgressBarPreciseClicks();
@@ -1210,6 +1259,7 @@ function saveToHistory() {
     // 构建要保存的视频信息对象
     const videoInfo = {
         title: currentVideoTitle,
+        cover: currentVideoCover || '',
         directVideoUrl: currentVideoUrl, // Current episode's direct URL
         url: `player.html?url=${encodeURIComponent(currentVideoUrl)}&title=${encodeURIComponent(currentVideoTitle)}&source=${encodeURIComponent(sourceName)}&source_code=${encodeURIComponent(sourceCode)}&id=${encodeURIComponent(id_from_params || '')}&index=${currentEpisodeIndex}&position=${Math.floor(currentPosition || 0)}`,
         episodeIndex: currentEpisodeIndex,
@@ -1241,6 +1291,7 @@ function saveToHistory() {
             existingItem.sourceName = videoInfo.sourceName; // Should be consistent, but update just in case
             existingItem.sourceCode = videoInfo.sourceCode;
             existingItem.vod_id = videoInfo.vod_id;
+            if (videoInfo.cover) existingItem.cover = videoInfo.cover;
             
             // Update URLs to reflect the current episode being watched
             existingItem.directVideoUrl = videoInfo.directVideoUrl; // Current episode's direct URL
@@ -1584,14 +1635,139 @@ function renderResourceInfoBar() {
         <span>${resourceName}</span>
         <span class="resource-info-bar-videos">${currentEpisodes.length} 个视频</span>
       </div>
-      <button class="resource-switch-btn flex" id="switchResourceBtn" onclick="showSwitchResourceModal()">
-        <span class="resource-switch-icon">
-          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 4v16m0 0l-6-6m6 6l6-6" stroke="#a67c2d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </span>
-        切换资源
-      </button>
+      <div class="flex items-center gap-2">
+        <button class="resource-switch-btn flex" id="skipIntroBtn" onclick="handleSkipIntro()" title="在片头内点击直接跳到记忆位置；看到片头结束时再点一次即可记住">
+          <span class="resource-switch-icon">
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 4l10 8-10 8V4zM17 4h2v16h-2z" fill="#a67c2d"/></svg>
+          </span>
+          跳过片头
+        </button>
+        <button class="resource-switch-btn flex" id="favoriteBtn" onclick="toggleFavorite()" title="加入追剧，首页历史面板可查看">
+          <span class="resource-switch-icon" id="favoriteBtnIcon"></span>
+          <span id="favoriteBtnText">收藏</span>
+        </button>
+        <button class="resource-switch-btn flex" id="switchResourceBtn" onclick="showSwitchResourceModal()">
+          <span class="resource-switch-icon">
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 4v16m0 0l-6-6m6 6l6-6" stroke="#a67c2d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          切换资源
+        </button>
+      </div>
     `;
+    updateFavoriteButton();
 }
+
+// ---------- 追剧/收藏 ----------
+function getFavorites() {
+    try {
+        return JSON.parse(localStorage.getItem('favoriteShows') || '[]');
+    } catch (e) {
+        return [];
+    }
+}
+
+function saveFavorites(list) {
+    try {
+        localStorage.setItem('favoriteShows', JSON.stringify(list));
+    } catch (e) { }
+}
+
+function isCurrentShowFavorited() {
+    return getFavorites().some(f => f.title === currentVideoTitle);
+}
+
+// 更新收藏按钮的星标状态
+function updateFavoriteButton() {
+    const icon = document.getElementById('favoriteBtnIcon');
+    const text = document.getElementById('favoriteBtnText');
+    if (!icon || !text) return;
+    const favorited = isCurrentShowFavorited();
+    icon.innerHTML = `<svg viewBox="0 0 24 24" fill="${favorited ? '#f5c542' : 'none'}" xmlns="http://www.w3.org/2000/svg"><path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8L12 2z" stroke="#f5c542" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+    text.textContent = favorited ? '已追' : '收藏';
+}
+
+// 加入/取消追剧
+function toggleFavorite() {
+    const list = getFavorites();
+    const idx = list.findIndex(f => f.title === currentVideoTitle);
+    if (idx !== -1) {
+        list.splice(idx, 1);
+        saveFavorites(list);
+        showToast('已取消追剧', 'success');
+    } else {
+        const urlParams = new URLSearchParams(window.location.search);
+        let currentPosition = 0;
+        if (art && art.video) currentPosition = Math.floor(art.video.currentTime || 0);
+        const sourceName = urlParams.get('source') || '';
+        const sourceCode = urlParams.get('source') || '';
+        const id = urlParams.get('id') || '';
+        const url = `player.html?url=${encodeURIComponent(currentVideoUrl)}&title=${encodeURIComponent(currentVideoTitle)}&source=${encodeURIComponent(sourceName)}&source_code=${encodeURIComponent(sourceCode)}&id=${encodeURIComponent(id)}&index=${currentEpisodeIndex}&position=${currentPosition}`;
+        list.unshift({
+            title: currentVideoTitle,
+            sourceName,
+            url,
+            episodeIndex: currentEpisodeIndex,
+            episodesCount: currentEpisodes ? currentEpisodes.length : 0,
+            cover: currentVideoCover || '',
+            timestamp: Date.now()
+        });
+        saveFavorites(list);
+        showToast('已加入追剧，可在首页「历史/追剧」面板查看', 'success');
+    }
+    updateFavoriteButton();
+}
+
+// ---------- 跳过片头（每剧记忆） ----------
+function getSkipIntroOffsets() {
+    try {
+        return JSON.parse(localStorage.getItem('skipIntroOffsets') || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+
+// 跳过片头按钮：在片头内点击 → 跳到记忆位置；片头结束位置点击 → 记住该位置
+function handleSkipIntro() {
+    if (!art || !art.video) return;
+    const offsets = getSkipIntroOffsets();
+    const saved = offsets[currentVideoTitle];
+    const now = art.video.currentTime || 0;
+
+    if (saved > 10 && now < saved) {
+        art.currentTime = saved;
+        showToast(`已跳过片头（${formatTime(saved)}）`, 'success');
+    } else if (now > 10 && (!art.duration || now < art.duration * 0.5)) {
+        offsets[currentVideoTitle] = Math.floor(now);
+        try { localStorage.setItem('skipIntroOffsets', JSON.stringify(offsets)); } catch (e) { }
+        showToast(`已记住片头位置 ${formatTime(now)}，本剧后续集数将自动跳过`, 'success');
+    } else {
+        showToast('看到片头结束的位置时点这里，即可记住', 'info');
+    }
+}
+
+// ---------- 下一集预取 ----------
+// 当前集播过一半后，后台预取下一集的 m3u8 manifest：
+// 预热连接 + 提前发现死链，自动连播时切换更顺滑。
+const prefetchedManifests = new Set();
+setInterval(function () {
+    if (!art || !art.video || !currentEpisodes || currentEpisodes.length === 0) return;
+    if (art.video.paused || !art.video.duration) return;
+    if (art.video.currentTime < art.video.duration * 0.5) return;
+    const nextUrl = currentEpisodes[currentEpisodeIndex + 1];
+    if (!nextUrl || prefetchedManifests.has(nextUrl)) return;
+    prefetchedManifests.add(nextUrl);
+    fetch(nextUrl, { mode: 'cors' })
+        .then(r => r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status)))
+        .then(text => {
+            if (text && text.includes('#EXTM3U')) {
+                console.log('下一集预取完成:', nextUrl);
+            }
+        })
+        .catch(err => {
+            prefetchedManifests.delete(nextUrl);
+            console.warn('下一集预取失败:', err.message);
+        });
+}, 5000);
 
 // 测试视频源速率的函数（带 TTL 缓存：命中缓存直接返回，避免每次打开面板都全量探测）
 async function testVideoSourceSpeed(sourceKey, vodId) {

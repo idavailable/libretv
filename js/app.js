@@ -9,6 +9,8 @@ const SEARCH_CACHE_MAX = 30;
 const searchCache = SimpleTTLCache('search', SEARCH_CACHE_TTL, SEARCH_CACHE_MAX);
 // 详情（集数列表）缓存：同一视频 5 分钟内重复打开详情面板不发请求
 const detailCache = SimpleTTLCache('detail', 5 * 60 * 1000, 20);
+// 当前详情弹窗对应的封面（点击播放时透传给播放页，用于观看历史/追剧展示）
+let currentDetailCover = '';
 
 // 将来自采集站的数据转义后再拼进 innerHTML，避免片名/简介里的 <script> 被当作标签执行
 function escapeHtml(value) {
@@ -98,6 +100,9 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // 设置事件监听器
     setupEventListeners();
+
+    // 渲染首页"继续观看"横排
+    renderContinueWatching();
 
     // 初始检查成人API选中状态
     setTimeout(checkAdultAPIsSelected, 100);
@@ -624,6 +629,9 @@ function resetSearchArea() {
         updateDoubanVisibility();
     }
 
+    // 恢复继续观看区域
+    renderContinueWatching();
+
     // 重置URL为主页
     try {
         window.history.pushState(
@@ -737,6 +745,12 @@ async function search() {
         const doubanArea = document.getElementById('doubanArea');
         if (doubanArea) {
             doubanArea.classList.add('hidden');
+        }
+
+        // 搜索时隐藏继续观看区域
+        const continueWatchingArea = document.getElementById('continueWatchingArea');
+        if (continueWatchingArea) {
+            continueWatchingArea.classList.add('hidden');
         }
 
         const resultsDiv = document.getElementById('results');
@@ -968,6 +982,9 @@ async function showDetails(id, vod_name, sourceCode) {
             }
         }
 
+        // 记录封面，点击播放时透传给播放页
+        currentDetailCover = (data.videoInfo && data.videoInfo.cover) || '';
+
         const modal = document.getElementById('modal');
         const modalTitle = document.getElementById('modalTitle');
         const modalContent = document.getElementById('modalContent');
@@ -1082,6 +1099,15 @@ function playVideo(url, vod_name, sourceCode, episodeIndex = 0, vodId = '') {
 
     // 构建播放页面URL，使用watch.html作为中间跳转页
     let watchUrl = `watch.html?id=${vodId || ''}&source=${sourceCode || ''}&url=${encodeURIComponent(url)}&index=${episodeIndex}&title=${encodeURIComponent(vod_name || '')}`;
+
+    // 透传封面给播放页（观看历史/追剧展示用）
+    try {
+        const cover = currentDetailCover || localStorage.getItem('currentVideoCover') || '';
+        if (cover) {
+            watchUrl += `&pic=${encodeURIComponent(cover)}`;
+            localStorage.setItem('currentVideoCover', cover);
+        }
+    } catch (e) { }
 
     // 添加返回URL参数
     if (currentPath.includes('index.html') || currentPath.endsWith('/')) {
@@ -1435,3 +1461,150 @@ function saveStringAsFile(content, fileName) {
 }
 
 // 移除Node.js的require语句，因为这是在浏览器环境中运行的
+
+// ---------- 首页"继续观看"横排 ----------
+// 用观看历史渲染可横向滚动的封面卡片，点击直接续播
+function renderContinueWatching() {
+    const area = document.getElementById('continueWatchingArea');
+    const listEl = document.getElementById('continueWatchingList');
+    if (!area || !listEl) return;
+
+    const history = (typeof getViewingHistory === 'function' ? getViewingHistory() : []).slice(0, 12);
+    if (history.length === 0) {
+        area.classList.add('hidden');
+        return;
+    }
+
+    listEl.innerHTML = history.map(item => {
+        const safeTitle = escapeHtml(item.title || '未知视频');
+        const epText = item.episodeIndex !== undefined ? `第${item.episodeIndex + 1}集` : '';
+        let percent = 0;
+        if (item.playbackPosition && item.duration &&
+            item.playbackPosition > 10 && item.playbackPosition < item.duration * 0.95) {
+            percent = Math.round((item.playbackPosition / item.duration) * 100);
+        }
+        const cover = item.cover ?
+            `<img src="${escapeHtml(item.cover)}" class="w-full h-full object-cover" loading="lazy" onerror="this.style.display='none'">` : '';
+        const initial = escapeHtml((item.title || '影').charAt(0));
+        return `
+        <div class="flex-shrink-0 w-28 sm:w-32 cursor-pointer group" onclick="playFromHistory('${escapeJsAttr(item.url)}', '${escapeJsAttr(item.title || '')}', ${Number(item.episodeIndex) || 0}, ${Number(item.playbackPosition) || 0})">
+            <div class="aspect-[2/3] rounded-lg overflow-hidden bg-[#222] relative">
+                ${cover || `<div class="w-full h-full flex items-center justify-center text-2xl text-gray-500 font-bold">${initial}</div>`}
+                <div class="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
+                    <div class="h-full bg-blue-500" style="width:${percent}%"></div>
+                </div>
+            </div>
+            <div class="mt-1.5 text-xs text-gray-200 truncate group-hover:text-white">${safeTitle}</div>
+            <div class="text-[10px] text-gray-500">${epText}${percent ? ' · ' + percent + '%' : ''}</div>
+        </div>
+        `;
+    }).join('');
+    area.classList.remove('hidden');
+}
+
+// ---------- 源健康检查 ----------
+let lastHealthResults = {};
+
+// 探测单个源：请求一次搜索接口，按响应延迟分级
+async function probeApiHealth(apiId) {
+    const start = performance.now();
+    try {
+        let apiBaseUrl;
+        if (apiId.startsWith('custom_')) {
+            const info = getCustomApiInfo(apiId.replace('custom_', ''));
+            if (!info) return { status: 'dead', error: '配置无效' };
+            apiBaseUrl = info.url;
+        } else {
+            if (!API_SITES[apiId]) return { status: 'dead', error: '未知源' };
+            apiBaseUrl = API_SITES[apiId].api;
+        }
+
+        const testUrl = apiBaseUrl + '?ac=videolist&wd=' + encodeURIComponent('测试');
+        const proxiedUrl = await window.ProxyAuth?.addAuthToProxyUrl ?
+            await window.ProxyAuth.addAuthToProxyUrl(PROXY_URL + encodeURIComponent(testUrl)) :
+            PROXY_URL + encodeURIComponent(testUrl);
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const response = await fetch(proxiedUrl, {
+            headers: API_CONFIG.search.headers,
+            signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+
+        const ms = Math.round(performance.now() - start);
+        if (!response.ok) return { status: 'dead', ms, error: 'HTTP ' + response.status };
+        return { status: ms < 3000 ? 'ok' : 'slow', ms };
+    } catch (e) {
+        return {
+            status: 'dead',
+            ms: Math.round(performance.now() - start),
+            error: (e && e.name === 'AbortError') ? '超时' : '失败'
+        };
+    }
+}
+
+// 一键检测所有已选源的可用性（设置面板）
+async function checkSourceHealth() {
+    const statusEl = document.getElementById('healthCheckStatus');
+    const resultsEl = document.getElementById('healthResults');
+    const btn = document.getElementById('healthCheckBtn');
+    const removeBtn = document.getElementById('removeDeadBtn');
+    if (!statusEl || !resultsEl || !btn) return;
+
+    if (selectedAPIs.length === 0) {
+        showToast('请先选择至少一个源', 'warning');
+        return;
+    }
+
+    btn.disabled = true;
+    statusEl.textContent = '检测中... 0/' + selectedAPIs.length;
+    resultsEl.classList.remove('hidden');
+    resultsEl.innerHTML = '';
+    if (removeBtn) removeBtn.classList.add('hidden');
+
+    lastHealthResults = {};
+    let done = 0;
+    await Promise.all(selectedAPIs.map(async (key) => {
+        lastHealthResults[key] = await probeApiHealth(key);
+        done++;
+        statusEl.textContent = `检测中... ${done}/${selectedAPIs.length}`;
+    }));
+
+    resultsEl.innerHTML = selectedAPIs.map(key => {
+        const r = lastHealthResults[key] || { status: 'dead', error: '未检测' };
+        const name = (API_SITES[key] && API_SITES[key].name) ||
+            (key.startsWith('custom_') && getCustomApiInfo(key.replace('custom_', ''))?.name) || key;
+        let badge;
+        if (r.status === 'ok') badge = `<span class="text-green-400">✓ ${r.ms}ms</span>`;
+        else if (r.status === 'slow') badge = `<span class="text-yellow-400">🐢 ${r.ms}ms</span>`;
+        else badge = `<span class="text-red-400">✗ ${r.error || '不可达'}</span>`;
+        return `<div class="flex justify-between items-center gap-2">
+                    <span class="text-gray-400 truncate">${escapeHtml(name)}</span>${badge}
+                </div>`;
+    }).join('');
+
+    const deadCount = Object.values(lastHealthResults).filter(r => r.status === 'dead').length;
+    statusEl.textContent = deadCount > 0 ? `完成，${deadCount} 个源不可达` : '全部源可用';
+    if (removeBtn && deadCount > 0) removeBtn.classList.remove('hidden');
+    btn.disabled = false;
+}
+
+// 移除检测结果里不可达的源（自动取消勾选）
+function removeDeadSources() {
+    const before = selectedAPIs.length;
+    selectedAPIs = selectedAPIs.filter(k => !lastHealthResults[k] || lastHealthResults[k].status !== 'dead');
+    const removedCount = before - selectedAPIs.length;
+    if (removedCount === 0) {
+        showToast('没有可移除的不可达源', 'info');
+        return;
+    }
+    localStorage.setItem('selectedAPIs', JSON.stringify(selectedAPIs));
+    initAPICheckboxes();
+    updateSelectedApiCount();
+    const removeBtn = document.getElementById('removeDeadBtn');
+    if (removeBtn) removeBtn.classList.add('hidden');
+    const resultsEl = document.getElementById('healthResults');
+    if (resultsEl) resultsEl.innerHTML = '';
+    showToast(`已移除 ${removedCount} 个不可达的源`, 'success');
+}

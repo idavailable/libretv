@@ -336,9 +336,9 @@ function toggleHistory(e) {
     if (panel) {
         panel.classList.toggle('show');
 
-        // 如果打开了历史记录面板，则加载历史数据
+        // 如果打开了历史记录面板，则加载历史数据（保持上次所在的标签页）
         if (panel.classList.contains('show')) {
-            loadViewingHistory();
+            showHistoryTab(historyPanelTab);
         }
 
         // 如果设置面板是打开的，则关闭它
@@ -491,6 +491,92 @@ function formatPlaybackTime(seconds) {
     const remainingSeconds = Math.floor(seconds % 60);
 
     return `${minutes.toString().padStart(2, '0')}:${remainingSeconds.toString().padStart(2, '0')}`;
+}
+
+// ---------- 历史面板：观看历史 / 我的追剧 双标签 ----------
+let historyPanelTab = 'history';
+
+function showHistoryTab(mode) {
+    historyPanelTab = mode;
+    const setBtn = (btn, active) => {
+        if (!btn) return;
+        btn.className = 'flex-1 px-3 py-1.5 text-sm rounded-lg transition-colors ' +
+            (active ? 'bg-blue-600 text-white' : 'bg-[#222] text-gray-400 hover:text-white');
+    };
+    setBtn(document.getElementById('tabHistoryBtn'), mode === 'history');
+    setBtn(document.getElementById('tabFavoritesBtn'), mode === 'favorites');
+    if (mode === 'favorites') {
+        loadFavoritesList();
+    } else {
+        loadViewingHistory();
+    }
+}
+
+// 获取追剧/收藏列表
+function getFavorites() {
+    try {
+        return JSON.parse(localStorage.getItem('favoriteShows') || '[]');
+    } catch (e) {
+        console.error('获取追剧列表失败:', e);
+        return [];
+    }
+}
+
+// 渲染追剧列表
+function loadFavoritesList() {
+    const historyList = document.getElementById('historyList');
+    if (!historyList) return;
+
+    const favorites = getFavorites();
+
+    if (favorites.length === 0) {
+        historyList.innerHTML = `<div class="text-center text-gray-500 py-8">还没有追剧<br><span class="text-xs">播放页里点「收藏」把喜欢的剧加进来</span></div>`;
+        return;
+    }
+
+    historyList.innerHTML = favorites.map(item => {
+        const safeTitle = (item.title || '')
+            .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const safeSource = item.sourceName ?
+            item.sourceName.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') :
+            '未知来源';
+        const episodeText = item.episodeIndex !== undefined ?
+            `看到第${item.episodeIndex + 1}集` : '';
+        const totalText = item.episodesCount ? `共${item.episodesCount}集` : '';
+        const safeURL = encodeURIComponent(item.url);
+
+        return `
+            <div class="history-item cursor-pointer relative group" onclick="playFromHistory('${escapeJsAttr(item.url)}', '${escapeJsAttr(item.title || '')}', ${Number(item.episodeIndex) || 0}, 0)">
+                <button onclick="event.stopPropagation(); removeFavorite('${safeURL}')"
+                        class="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 text-gray-400 hover:text-red-400 p-1 rounded-full hover:bg-gray-800 z-10"
+                        title="取消追剧">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+                <div class="history-info">
+                    <div class="history-title">★ ${safeTitle}</div>
+                    <div class="history-meta">
+                        <span class="history-episode">${episodeText}</span>
+                        ${episodeText ? '<span class="history-separator mx-1">·</span>' : ''}
+                        <span class="history-source">${safeSource}</span>
+                        ${totalText ? '<span class="history-separator mx-1">·</span>' : ''}
+                        <span class="text-xs text-gray-400">${totalText}</span>
+                    </div>
+                    <div class="history-time">${formatTimestamp(item.timestamp)}</div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// 取消追剧（历史面板内）
+function removeFavorite(encodedUrl) {
+    const url = decodeURIComponent(encodedUrl);
+    const remaining = getFavorites().filter(f => f.url !== url);
+    try { localStorage.setItem('favoriteShows', JSON.stringify(remaining)); } catch (e) { }
+    if (historyPanelTab === 'favorites') loadFavoritesList();
+    showToast('已取消追剧', 'success');
 }
 
 // 删除单个历史记录项
