@@ -335,6 +335,9 @@ export async function onRequest(context) {
     // 判断响应是否为二进制内容（图片/视频/音频）
     function isBinaryContent(targetUrl, contentType) {
         const ct = (contentType || '').toLowerCase();
+        // 部分源把 HLS 播放列表标成 audio/mpegurl（或 audio/x-mpegurl），
+        // 必须先按文本处理，否则会被下面的 audio/ 判断当成二进制、跳过 M3U8 改写。
+        if (ct.includes('mpegurl')) return false;
         if (ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/')) return true;
         if (ct.startsWith('text/') || ct.includes('json') || ct.includes('mpegurl') || ct.includes('xml') || ct.includes('javascript')) return false;
         const path = targetUrl.split('?')[0].toLowerCase();
