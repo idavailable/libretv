@@ -523,6 +523,8 @@ function initPlayer(videoUrl) {
                 let errorCount = 0;
                 // 跟踪致命错误次数（自动换源依据）
                 let fatalErrorCount = 0;
+                // 直连失败后是否已经尝试过改走同源代理
+                let proxyFallbackTried = false;
                 // 跟踪视频是否开始播放
                 let playbackStarted = false;
                 // 跟踪视频是否出现bufferAppendError
@@ -585,6 +587,30 @@ function initPlayer(videoUrl) {
 
                     // 如果是致命错误，且视频未播放
                     if (data.fatal && !playbackStarted) {
+                        // 直连失败（防盗链 / CORS / https 页面加载 http 源被混合内容拦截等）
+                        // → 先改走同源 /proxy/ 重试一次：服务端带正确 Referer/UA 拉取，
+                        //   并把 m3u8 内的分片地址一并改写成代理地址。只试一次，失败再走自动换源。
+                        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !proxyFallbackTried && !/^\/proxy\//.test(url)) {
+                            proxyFallbackTried = true;
+                            (async () => {
+                                let proxied = PROXY_URL + encodeURIComponent(url);
+                                try {
+                                    if (window.ProxyAuth && window.ProxyAuth.addAuthToProxyUrl) {
+                                        proxied = await window.ProxyAuth.addAuthToProxyUrl(proxied);
+                                    }
+                                } catch (e) { }
+                                try {
+                                    hls.stopLoad();
+                                    hls.loadSource(proxied);
+                                    hls.startLoad();
+                                } catch (e) {
+                                    console.warn('代理回退失败，转自动换源:', e);
+                                    handlePlaybackFatalError('视频加载失败，可能是格式不兼容或源不可用');
+                                }
+                            })();
+                            return;
+                        }
+
                         fatalErrorCount++;
 
                         // 连续多次致命错误仍无法起播 → 自动换源（快速降级到可用线路）

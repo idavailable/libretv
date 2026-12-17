@@ -310,11 +310,12 @@ export async function onRequest(context) {
 
             const contentType = response.headers.get('Content-Type') || '';
 
-            // 二进制内容（图片/视频/音频）用 ArrayBuffer 读取，避免文本解码破坏字节
+            // 二进制内容（图片/视频/音频）直接保留原始响应流：
+            // 之前用 arrayBuffer() 整包读入内存，大图/大文件会拖慢 TTFB 并占用大量内存；
+            // 这里不消费 body，交给调用方以 ReadableStream 透传给客户端。
             if (isBinaryContent(targetUrl, contentType)) {
-                const buffer = await response.arrayBuffer();
-                logDebug(`请求成功(二进制): ${targetUrl}, Content-Type: ${contentType}, 字节数: ${buffer.byteLength}`);
-                return { buffer, contentType, responseHeaders: response.headers, isBinary: true };
+                logDebug(`请求成功(二进制流): ${targetUrl}, Content-Type: ${contentType}`);
+                return { stream: response, contentType, responseHeaders: response.headers, isBinary: true };
             }
 
             // 读取响应内容为文本
@@ -527,18 +528,17 @@ export async function onRequest(context) {
         }
 
         logDebug(`选择的子列表 (带宽: ${highestBandwidth}): ${bestVariantUrl}`);
-        const { content: variantContent, contentType: variantContentType } = await fetchContentWithType(bestVariantUrl);
+        const variantResult = await fetchContentWithType(bestVariantUrl);
+        if (variantResult.isBinary) {
+            // 子列表返回的是二进制流，不可能是 M3U8 文本，直接报错让上层返回可读信息
+            throw new Error(`子播放列表返回了二进制内容，无法解析: ${bestVariantUrl}`);
+        }
+        const variantContent = variantResult.content;
+        const variantContentType = variantResult.contentType;
 
         if (!isM3u8Content(variantContent, variantContentType)) {
-            logDebug(`获取到的子列表 ${bestVariantUrl} 不是 M3U8 内容 (类型: ${variantContentType})。可能直接是媒体文件，返回原始内容。`);
-             // 如果不是M3U8，但看起来像媒体内容，直接返回代理后的内容
-             // 注意：这里可能需要决定是否直接代理这个非 M3U8 的 URL
-             // 为了简化，我们假设如果不是 M3U8，则流程中断或按原样处理
-             // 或者，尝试将其作为媒体列表处理？（当前行为）
-             // return createResponse(variantContent, 200, { 'Content-Type': variantContentType || 'application/octet-stream' });
-             // 尝试按媒体列表处理，以防万一
-             return processMediaPlaylist(bestVariantUrl, variantContent);
-
+            logDebug(`获取到的子列表 ${bestVariantUrl} 不是 M3U8 内容 (类型: ${variantContentType})。`);
+            throw new Error(`子播放列表不是有效的 M3U8 内容: ${bestVariantUrl}`);
         }
 
         const processedVariant = await processM3u8Content(bestVariantUrl, variantContent, recursionDepth + 1, env);
@@ -605,7 +605,20 @@ export async function onRequest(context) {
                         return createM3u8Response(processedM3u8);
                     } else {
                         logDebug(`从缓存返回非 M3U8 内容: ${targetUrl}`);
-                        return createResponse(content, 200, new Headers(headers));
+                        const cachedHeaders = new Headers();
+                        Object.entries(headers).forEach(([key, value]) => {
+                            if (typeof value === 'string') cachedHeaders.set(key, value);
+                        });
+                        // 缓存里存的是 fetch 读取时已解码的文本，原响应中的编码/长度类头不能再透传
+                        cachedHeaders.delete('content-encoding');
+                        cachedHeaders.delete('content-length');
+                        cachedHeaders.delete('transfer-encoding');
+                        cachedHeaders.delete('content-security-policy');
+                        cachedHeaders.delete('x-frame-options');
+                        if (!cachedHeaders.has('cache-control')) {
+                            cachedHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL}`);
+                        }
+                        return createResponse(content, 200, cachedHeaders);
                     }
                 } else {
                      logDebug(`[缓存未命中] 原始内容: ${targetUrl}`);
@@ -656,9 +669,9 @@ export async function onRequest(context) {
             finalHeaders.delete('x-frame-options');
 
             if (fetchResult.isBinary) {
-                // 二进制直接以 ArrayBuffer 作为响应体，Workers 会自动设置正确的 content-length
+                // 二进制直接透传上游响应流（不整包缓冲），由 Workers 自动处理分块与长度
                 finalHeaders.set('Content-Type', contentType || 'application/octet-stream');
-                return new Response(fetchResult.buffer, { status: 200, headers: finalHeaders });
+                return new Response(fetchResult.stream.body, { status: 200, headers: finalHeaders });
             }
 
             return createResponse(fetchResult.content, 200, finalHeaders);

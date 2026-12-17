@@ -828,7 +828,7 @@ async function search() {
                             <img src="${item.vod_pic}" alt="${safeName}" 
                                  class="h-full w-full object-cover transition-transform hover:scale-110" 
                                  onerror="this.onerror=null; this.src='https://via.placeholder.com/300x450?text=无封面'; this.classList.add('object-contain');" 
-                                 loading="lazy">
+                                 loading="lazy" decoding="async" referrerpolicy="no-referrer">
                             <div class="absolute inset-0 bg-gradient-to-r from-black/30 to-transparent"></div>
                         </div>` : ''}
                         
@@ -1494,7 +1494,7 @@ function renderContinueWatching() {
             percent = Math.round((item.playbackPosition / item.duration) * 100);
         }
         const cover = item.cover ?
-            `<img src="${escapeHtml(item.cover)}" class="w-full h-full object-cover" loading="lazy" onerror="this.style.display='none'">` : '';
+            `<img src="${escapeHtml(item.cover)}" class="w-full h-full object-cover" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : '';
         const initial = escapeHtml((item.title || '影').charAt(0));
         return `
         <div class="flex-shrink-0 w-28 sm:w-32 cursor-pointer group" onclick="playFromHistory('${escapeJsAttr(item.url)}', '${escapeJsAttr(item.title || '')}', ${Number(item.episodeIndex) || 0}, ${Number(item.playbackPosition) || 0})">
