@@ -1,14 +1,8 @@
 # 静态资源缓存策略（Cloudflare Pages）
-# HTML 走协商缓存，保证部署后立刻生效；JS/CSS 也走协商缓存，
-# 避免「服务端已更新、浏览器仍执行旧脚本」导致的功能异常。
-/*
-  Cache-Control: public, max-age=0, must-revalidate
-
-/js/*
-  Cache-Control: public, max-age=0, must-revalidate
-
-/css/*
-  Cache-Control: public, max-age=0, must-revalidate
+# HTML / JS / CSS 不再写 Cache-Control：Pages 默认已下发
+#   Cache-Control: public, max-age=0, must-revalidate（协商缓存，部署后立刻生效）
+# 这里再写一遍会与默认头重复；只保留需要长缓存的静态资源。
+# 浏览器缓存 TTL 需在域名 Zone 设为「遵循现有响应头」，否则默认 4h 会覆盖。
 
 # 图片、字体等纯静态资源可以长期缓存
 /image/*
